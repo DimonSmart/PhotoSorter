@@ -89,6 +89,7 @@ namespace PhotoSorter.CLI
                                parameters.UseFileCreationDateIfNoExif),
                                new Progress<IFileReorderCalculator.ProgressReport>(SortProgressIndicator));
             LogFileReorderCalculationErrors(fileReorderCalculationDescription);
+            LogDateAnalyses(fileReorderCalculationDescription);
 
             if (parameters.Action == PhotoSorterActions.TestOnly)
             {
@@ -166,6 +167,7 @@ Main parameters:
     ""DestinationDirectory"" - Full path to destination folder. Example: ""C:\\Photos\\"",
     ""NamePattern"" - Destination subfolders naming strategy. Example: ""%YYYY%\\%Comment%%YYYY%-%MM%-%DD%%Comment%"",
     ""UseFileCreationDateIfNoExif"" - If it's impossible to extract file creation date - use filesystem file creation date
+    ""DateDiagnostics"" - true to print every candidate, reason and diagnostic
 ";
         private void ShowHelp()
         {
@@ -192,6 +194,44 @@ Main parameters:
             }
 
             _logger.LogInformation("Move {Current} of {Total}", r.Current, r.Total);
+        }
+
+        private void LogDateAnalyses(FileReorderCalculationDescription result)
+        {
+            var verbose = _photoSorterSettings.Value.DateDiagnostics;
+            foreach (var request in result.FileReorderRequests)
+            {
+                if (request.DateAnalysis is not { } analysis) continue;
+                if (verbose || _photoSorterSettings.Value.Action == PhotoSorterActions.TestOnly)
+                    _logger.LogInformation("Plan: {Source} -> {Destination}; {Date}; {SourceKind}/{Tag}; {Certainty}; {Reason}; {Status}",
+                        request.SourceFileName, request.DestinationFileName, analysis.OrganizationDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                        analysis.Selected?.Source, analysis.Selected?.TagName, analysis.Selected?.TimeZoneCertainty, analysis.Selected?.ReasonCode,
+                        request.AlreadyInPlace ? "Already in place" : "Organize");
+                if (verbose || _photoSorterSettings.Value.Action == PhotoSorterActions.TestOnly)
+                    foreach (var warning in analysis.Diagnostics)
+                        _logger.LogWarning("{File}: {Code}: {Message}", request.SourceFileName, warning.Code, warning.Message);
+                if (verbose) LogCandidates(request.SourceFileName, analysis);
+            }
+            foreach (var error in result.Errors)
+            {
+                if (verbose || _photoSorterSettings.Value.Action == PhotoSorterActions.TestOnly)
+                    _logger.LogWarning("Skipped {File}: {Error}", error.OriginalFileName, error.Error);
+                if (verbose && error.DateAnalysis is { } analysis) LogCandidates(error.OriginalFileName, analysis);
+            }
+            var analyses = result.FileReorderRequests.Select(r => r.DateAnalysis).Concat(result.Errors.Select(r => r.DateAnalysis))
+                .OfType<MediaDateAnalysis>().ToArray();
+            foreach (var group in analyses.SelectMany(a => a.Diagnostics).GroupBy(d => d.Code))
+                _logger.LogInformation("Date diagnostic {Code}: {Count}", group.Key, group.Count());
+            foreach (var group in analyses.Where(a => a.Selected is not null).GroupBy(a => a.Selected!.Source))
+                _logger.LogInformation("Selected date source {Source}: {Count}", group.Key, group.Count());
+        }
+
+        private void LogCandidates(string file, MediaDateAnalysis analysis)
+        {
+            foreach (var c in analysis.Candidates)
+                _logger.LogInformation("{File}: #{Id} {Source}/{Tag} raw={Raw}; date={Date} time={Time} offset={Offset}; {Certainty}; {Kind}; {Status}; {Reason}",
+                    file, c.Id, c.Source, c.TagName, c.RawValue, c.Date, c.Time, c.UtcOffset, c.TimeZoneCertainty,
+                    c.SemanticKind, c.SelectionStatus, c.ReasonCode);
         }
 
         private void LogFileReorderCalculationErrors(FileReorderCalculationDescription result)

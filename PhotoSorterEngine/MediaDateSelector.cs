@@ -33,7 +33,7 @@ public static class MediaDateSelector
             {
                 if (exif is not null && !Equivalent(exif, iptc))
                     selected = iptc;
-                else if (exif is null && xmp is not null && !Equivalent(xmp, iptc))
+                else if (exif is null && xmp is not null && !PredictedIimMatches(xmp, iptc))
                     selected = iptc;
             }
             if (new[] { exif, xmp, iptc }.Count(c => c is not null) > 1)
@@ -93,6 +93,12 @@ public static class MediaDateSelector
         MediaDateSource.FFmpeg => 6,
         _ => 7
     };
+
+    // IIM cannot represent fractional seconds; compare the actual precision of the IIM date/time fields.
+    private static bool PredictedIimMatches(MediaDateCandidate xmp, MediaDateCandidate iptc) =>
+        xmp.Date == iptc.Date && xmp.Time.HasValue == iptc.Time.HasValue &&
+        (!iptc.Time.HasValue || (xmp.Time!.Value.Ticks / TimeSpan.TicksPerSecond == iptc.Time.Value.Ticks / TimeSpan.TicksPerSecond &&
+            xmp.UtcOffset == iptc.UtcOffset));
 
     private static bool Equivalent(MediaDateCandidate a, MediaDateCandidate b)
     {

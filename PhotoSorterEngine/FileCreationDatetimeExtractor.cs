@@ -129,6 +129,7 @@ public class FileCreationDatetimeExtractor : IFileCreationDatetimeExtractor
                         Exif(ifd, 0x9004, "DateTimeDigitized", MediaDateKind.Digitization, 0x9012, 0x9292, related);
                         break;
                     case XmpDirectory xmp:
+                    {
                         var properties = xmp.GetXmpProperties();
                         Xmp("photoshop:DateCreated", MediaDateKind.OriginalCapture);
                         Xmp("xmp:CreateDate", MediaDateKind.Digitization);
@@ -139,6 +140,7 @@ public class FileCreationDatetimeExtractor : IFileCreationDatetimeExtractor
                             if (properties.TryGetValue(tag, out var raw))
                                 candidates.Add(MediaDateParser.Parse(MediaDateSource.Xmp, tag, raw, kind));
                         }
+                    }
                     case IptcDirectory iptc:
                         Iptc(iptc, IptcDirectory.TagDateCreated, IptcDirectory.TagTimeCreated, "DateCreated + TimeCreated", MediaDateKind.OriginalCapture);
                         Iptc(iptc, IptcDirectory.TagDigitalDateCreated, IptcDirectory.TagDigitalTimeCreated, "DigitalCreationDate + DigitalCreationTime", MediaDateKind.Digitization);

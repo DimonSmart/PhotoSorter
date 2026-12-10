@@ -47,7 +47,7 @@ public static class QuickTimeDateReader
                             break;
                     }
                 }
-                catch (Exception ex) when (ex is IOException or ArgumentException or OverflowException)
+                catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or OverflowException)
                 {
                     diagnostics.Add(new(MediaDateDiagnosticCode.MetadataReadFailed, $"QuickTime {atom.Type}: {ex.Message}"));
                 }
@@ -73,7 +73,8 @@ public static class QuickTimeDateReader
                 var kind = i == 0 ? MediaDateKind.Recording : MediaDateKind.Modification;
                 // Zero is commonly an unset timestamp, not a recording on 1904-01-01.
                 if (value == 0 || value > (ulong)((DateTime.MaxValue.Ticks - Epoch.Ticks) / TimeSpan.TicksPerSecond))
-                    candidates.Add(MediaDateParser.Parse(MediaDateSource.QuickTime, tag, raw, kind));
+                    candidates.Add(new(0, MediaDateSource.QuickTime, tag, raw, null, null, null, kind,
+                        TimeZoneCertainty.Unknown, DateSelectionStatus.Invalid, DateSelectionReason.InvalidValue));
                 else
                     candidates.Add(MediaDateParser.FromUtc(MediaDateSource.QuickTime, tag, raw,
                         Epoch.AddTicks((long)value * TimeSpan.TicksPerSecond), kind, TimeZoneCertainty.FormatConventionUtc));

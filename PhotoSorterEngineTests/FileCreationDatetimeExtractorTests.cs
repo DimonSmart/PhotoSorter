@@ -28,7 +28,9 @@ namespace PhotoSorterEngineTests
             var result = _fileCreationDatetimeExtractor.Extract(fixture, false);
             result.Selected.Should().NotBeNull();
             result.Selected!.Date.Should().Be(DateOnly.FromDateTime(expectedDateTime));
-            result.Selected.Time.Should().Be(TimeOnly.FromDateTime(expectedDateTime));
+            result.Selected.Time.Should().NotBeNull();
+            // Legacy fixtures assert the original second, but may also contain subsecond metadata.
+            (result.Selected.Time!.Value.Ticks / TimeSpan.TicksPerSecond).Should().Be(TimeOnly.FromDateTime(expectedDateTime).Ticks / TimeSpan.TicksPerSecond);
         }
     }
 }
