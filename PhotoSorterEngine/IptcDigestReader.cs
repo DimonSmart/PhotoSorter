@@ -53,6 +53,7 @@ public static class IptcDigestReader
             ushort U16(ReadOnlySpan<byte> b) => little ? BinaryPrimitives.ReadUInt16LittleEndian(b) : BinaryPrimitives.ReadUInt16BigEndian(b);
             uint U32(ReadOnlySpan<byte> b) => little ? BinaryPrimitives.ReadUInt32LittleEndian(b) : BinaryPrimitives.ReadUInt32BigEndian(b);
             if (U16(header[2..]) != 42) return Compare(null, digest);
+            byte[]? primaryIim = null;
             uint offset = U32(header[4..]);
             if (offset > stream.Length - 2) throw new InvalidDataException("Invalid TIFF IFD offset.");
             stream.Position = offset;
@@ -79,9 +80,12 @@ public static class IptcDigestReader
                     stream.ReadExactly(bytes);
                     stream.Position = next;
                 }
-                if (tag == 33723) iim = bytes;
+                if (tag == 33723) primaryIim = bytes;
                 else ReadResources(bytes);
             }
+            // MWG 4.2.3.4: IFD0 IPTC is authoritative; PSIR supplies the digest.
+            // Only use PSIR IPTC when the primary IIM block is absent.
+            iim = primaryIim ?? iim;
         }
         else if (header.SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
         {

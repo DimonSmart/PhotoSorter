@@ -13,3 +13,5 @@
 Known limitations: source libraries may not expose every vendor-specific tag or malformed metadata block; the digest reader covers conventional JPEG, TIFF/DNG and PNG raw IPTC profiles; other encapsulations may expose dates without the original IIM bytes. No guess is made from the file name. CI results must be checked on the actual revision.
 
 Fixture corrections: the original tests expected EXIF IFD0 modification tags (0x0132). Direct inspection of the JPEG TIFF directories confirms 0x9003 capture timestamps: Canon_40D 2008-05-30 15:56:01; canon_hdr_YES 2015-02-09 22:48:10; Nikon_D70 2008-03-15 09:52:01; Sony_HDR-HC3 2007-06-15 04:42:32. The original modification values remain tested as excluded candidates.
+
+Review hardening: TIFF IFD0 IPTC (33723) takes precedence over duplicate Photoshop resource IPTC when verifying the digest (MWG 4.2.3.4). The one-day tolerance also handles the first and last representable calendar days without overflowing. Both cases have regression tests.

@@ -340,6 +340,62 @@ public class MediaDateAnalysisTests
         Assert.Equal(2023, MediaDateSelector.Select([convention, unknown], true, false).OrganizationDate!.Value.Year);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TiffDigestUsesPrimaryIimRatherThanDuplicatePhotoshopResource(bool primaryFirst)
+    {
+        byte[] primary = [0x1c, 2, 55, 0, 8, 50, 48, 50, 52, 48, 49, 48, 50];
+        byte[] duplicate = (byte[])primary.Clone();
+        duplicate[12] = 51;
+        var resources = Resource(1028, duplicate).Concat(Resource(1061, MD5.HashData(primary))).ToArray();
+        const int payloadStart = 8 + 2 + 2 * 12 + 4;
+        var tiff = new byte[payloadStart + primary.Length + resources.Length];
+        "II"u8.CopyTo(tiff);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(2), 42);
+        BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(4), 8);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(8), 2);
+        WriteEntry(primaryFirst ? 10 : 22, 33723, primary.Length, payloadStart);
+        WriteEntry(primaryFirst ? 22 : 10, 34377, resources.Length, payloadStart + primary.Length);
+        primary.CopyTo(tiff, payloadStart);
+        resources.CopyTo(tiff, payloadStart + primary.Length);
+        using var stream = new MemoryStream(tiff);
+        Assert.Equal(IptcChecksumState.Matches, IptcDigestReader.Read(stream, null));
+        tiff[payloadStart + 12] = 52;
+        Assert.Equal(IptcChecksumState.Mismatch, IptcDigestReader.Read(stream, null));
+
+        void WriteEntry(int position, ushort tag, int length, int offset)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(position), tag);
+            BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(position + 2), 7);
+            BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(position + 4), (uint)length);
+            BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(position + 8), (uint)offset);
+        }
+    }
+
+    [Theory]
+    [InlineData("0001-01-01")]
+    [InlineData("9999-12-31")]
+    public void ExtremeCaptureDatesDoNotAbortReorderCalculation(string date)
+    {
+        var root = Directory.CreateTempSubdirectory("photosorter-boundary-");
+        try
+        {
+            var path = Path.Combine(root.FullName, "boundary.jpg");
+            var xmp = "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description rdf:about='' xmlns:photoshop='http://ns.adobe.com/photoshop/1.0/' photoshop:DateCreated='" + date + "'/></rdf:RDF></x:xmpmeta>";
+            var app1 = "http://ns.adobe.com/xap/1.0/\0"u8.ToArray().Concat(Encoding.UTF8.GetBytes(xmp)).ToArray();
+            byte[] prefix = [0xff, 0xd8, 0xff, 0xe1, (byte)((app1.Length + 2) >> 8), (byte)(app1.Length + 2)];
+            File.WriteAllBytes(path, prefix.Concat(app1).Concat(new byte[] { 0xff, 0xd9 }).ToArray());
+            var calculator = new FileReorderCalculator(new Renamer(), new FileCreationDatetimeExtractor(new FileSystem()));
+            var plan = calculator.Calculate(new FileEnumerator().EnumerateFiles(root.FullName, MediaTypeExtensions.MediaType.All),
+                new ReorderParameters(Path.Combine(root.FullName, "destination"), "%YYYY%/%MM%/%dd%", false));
+            Assert.Empty(plan.Errors);
+            var request = Assert.Single(plan.FileReorderRequests);
+            Assert.Equal(DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture), request.DateAnalysis!.OrganizationDate);
+        }
+        finally { root.Delete(true); }
+    }
+
     private static byte[] Movie(int version)
     {
         int width = version == 0 ? 4 : 8;

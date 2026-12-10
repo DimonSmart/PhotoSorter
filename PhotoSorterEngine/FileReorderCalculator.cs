@@ -116,12 +116,13 @@ namespace PhotoSorterEngine
                 return false;
             }
 
-            // Do not replace with simple return! Check out variable!  
-            if (IsAlreadyInPlace(file, dateTime.AddDays(1), destinationFolder, namePattern, out actualLocation) ||
-                IsAlreadyInPlace(file, dateTime.AddDays(-1), destinationFolder, namePattern, out actualLocation))
+            // Valid metadata can contain the first or last representable calendar day.
+            if (dateTime.Date < DateTime.MaxValue.Date &&
+                IsAlreadyInPlace(file, dateTime.AddDays(1), destinationFolder, namePattern, out actualLocation))
                 return true;
-            else
-                return false;
+
+            return dateTime.Date > DateTime.MinValue.Date &&
+                IsAlreadyInPlace(file, dateTime.AddDays(-1), destinationFolder, namePattern, out actualLocation);
         }
 
         private bool IsAlreadyInPlace(string fileName, DateTime dateTime, string destinationFolder, string namePattern, out string actualLocation)
