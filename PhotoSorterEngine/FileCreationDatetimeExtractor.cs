@@ -172,8 +172,16 @@ public class FileCreationDatetimeExtractor : IFileCreationDatetimeExtractor
             var rawDate = directory.GetString(date);
             var rawTime = directory.GetString(time);
             if (rawDate is not null || rawTime is not null)
+            {
+                // In TIFF/DNG, an IIM block in IFD0 takes precedence over a duplicate
+                // inside its Photoshop resources. The digest reader uses that same block.
+                bool secondary = directory.Parent is PhotoshopDirectory photoshop &&
+                    photoshop.Parent is ExifIfd0Directory ifd &&
+                    directories.OfType<IptcDirectory>().Any(d => ReferenceEquals(d.Parent, ifd));
                 candidates.Add(MediaDateParser.Parse(MediaDateSource.Iptc, tag,
-                    (rawDate ?? "") + (string.IsNullOrWhiteSpace(rawTime) ? "" : "T" + rawTime), kind));
+                    (rawDate ?? "") + (string.IsNullOrWhiteSpace(rawTime) ? "" : "T" + rawTime), kind)
+                    with { IsSecondaryRepresentation = secondary });
+            }
         }
     }
 }

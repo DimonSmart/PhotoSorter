@@ -9,7 +9,7 @@ public enum DateSelectionReason
     PreferredCaptureSource, MetadataReconciliation, HigherPriorityCandidateExists, MatchingMetadata,
     DigitizationNotAllowed, ModificationNotAllowed, FileSystemFallback, FileSystemFallbackDisabled,
     InvalidValue, UnsupportedSemanticKind,
-    ExifPreferredOverXmp, ExifPreferredOverIptc, IptcChanged, XmpPreferredOverIptc, XmpPredictedIimMatches
+    ExifPreferredOverXmp, ExifPreferredOverIptc, IptcChanged, XmpPreferredOverIptc, XmpPredictedIimMatches, SecondaryMetadataRepresentation
 }
 public enum MediaDateDiagnosticCode
 {
@@ -22,7 +22,10 @@ public sealed record MediaDateCandidate(
     int Id, MediaDateSource Source, string TagName, string RawValue, DateOnly? Date,
     TimeOnly? Time, TimeSpan? UtcOffset, MediaDateKind SemanticKind, TimeZoneCertainty TimeZoneCertainty,
     DateSelectionStatus SelectionStatus = DateSelectionStatus.Alternative,
-    DateSelectionReason ReasonCode = DateSelectionReason.HigherPriorityCandidateExists);
+    DateSelectionReason ReasonCode = DateSelectionReason.HigherPriorityCandidateExists)
+{
+    public bool IsSecondaryRepresentation { get; init; }
+}
 
 public sealed record MediaDateDiagnostic(MediaDateDiagnosticCode Code, string Message);
 

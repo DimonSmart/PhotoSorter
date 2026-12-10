@@ -374,6 +374,35 @@ public class MediaDateAnalysisTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TiffSelectionUsesSameIimBlockAsDigest(bool primaryFirst)
+    {
+        var ifd = new ExifIfd0Directory();
+        var photoshop = new MetadataExtractor.Formats.Photoshop.PhotoshopDirectory { Parent = ifd };
+        var primary = new IptcDirectory { Parent = ifd };
+        primary.Set(IptcDirectory.TagDateCreated, "20240104");
+        var duplicate = new IptcDirectory { Parent = photoshop };
+        duplicate.Set(IptcDirectory.TagDateCreated, "20240103");
+        duplicate.Set(IptcDirectory.TagTimeCreated, "120000+0300");
+        var exif = new ExifSubIfdDirectory { Parent = ifd };
+        exif.Set(0x9003, "2024:01:02 12:00:00");
+        MetadataExtractor.Directory[] directories = primaryFirst
+            ? [ifd, photoshop, primary, duplicate, exif]
+            : [ifd, photoshop, duplicate, primary, exif];
+        var candidates = new List<MediaDateCandidate>();
+        var diagnostics = new List<MediaDateDiagnostic>();
+        FileCreationDatetimeExtractor.CollectDirectories(directories, candidates, diagnostics);
+        var analysis = MediaDateSelector.Select(candidates, false, false, IptcChecksumState.Mismatch, diagnostics);
+        Assert.Equal(new DateOnly(2024, 1, 4), analysis.OrganizationDate);
+        Assert.Equal(3, analysis.Candidates.Count);
+        Assert.Contains(analysis.Candidates, c => c.IsSecondaryRepresentation &&
+            c.Date == new DateOnly(2024, 1, 3) && c.SelectionStatus == DateSelectionStatus.Excluded &&
+            c.ReasonCode == DateSelectionReason.SecondaryMetadataRepresentation);
+        Assert.Contains(analysis.Diagnostics, d => d.Code == MediaDateDiagnosticCode.ConflictingCaptureDates);
+    }
+
+    [Theory]
     [InlineData("0001-01-01")]
     [InlineData("9999-12-31")]
     public void ExtremeCaptureDatesDoNotAbortReorderCalculation(string date)

@@ -15,3 +15,5 @@ Known limitations: source libraries may not expose every vendor-specific tag or 
 Fixture corrections: the original tests expected EXIF IFD0 modification tags (0x0132). Direct inspection of the JPEG TIFF directories confirms 0x9003 capture timestamps: Canon_40D 2008-05-30 15:56:01; canon_hdr_YES 2015-02-09 22:48:10; Nikon_D70 2008-03-15 09:52:01; Sony_HDR-HC3 2007-06-15 04:42:32. The original modification values remain tested as excluded candidates.
 
 Review hardening: TIFF IFD0 IPTC (33723) takes precedence over duplicate Photoshop resource IPTC when verifying the digest (MWG 4.2.3.4). The one-day tolerance also handles the first and last representable calendar days without overflowing. Both cases have regression tests.
+
+When a TIFF IFD0 IIM block and a duplicate IIM block in its Photoshop resources coexist, the latter remains visible but is excluded from selection (SecondaryMetadataRepresentation). This keeps selection aligned with the IIM bytes used for digest verification. A Photoshop IIM block without a corresponding primary IFD0 IIM block remains eligible.

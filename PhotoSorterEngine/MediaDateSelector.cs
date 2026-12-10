@@ -9,11 +9,12 @@ public static class MediaDateSelector
     {
         var all = candidates.OrderBy(c => c.Source).ThenBy(c => c.TagName, StringComparer.Ordinal)
             .ThenBy(c => c.RawValue, StringComparer.Ordinal).ThenBy(c => c.Date).ThenBy(c => c.Time)
-            .ThenBy(c => c.UtcOffset).ThenBy(c => c.SemanticKind).ThenBy(c => c.TimeZoneCertainty)
+            .ThenBy(c => c.UtcOffset).ThenBy(c => c.SemanticKind).ThenBy(c => c.TimeZoneCertainty).ThenBy(c => c.IsSecondaryRepresentation)
             .Select((c, i) => c with { Id = i + 1 }).ToArray();
         var notes = diagnostics?.ToList() ?? [];
         var valid = all.Where(c => c.Date.HasValue).ToArray();
-        var captures = valid.Where(c => c.SemanticKind is MediaDateKind.OriginalCapture or MediaDateKind.Recording).ToArray();
+        var allCaptures = valid.Where(c => c.SemanticKind is MediaDateKind.OriginalCapture or MediaDateKind.Recording).ToArray();
+        var captures = allCaptures.Where(c => !c.IsSecondaryRepresentation).ToArray();
         var reason = DateSelectionReason.PreferredCaptureSource;
         MediaDateCandidate? selected;
         if (video)
@@ -52,7 +53,7 @@ public static class MediaDateSelector
             notes.Add(new(MediaDateDiagnosticCode.IptcChecksumMismatch, "The stored IPTC digest does not match the original IIM bytes."));
         else if (checksum == IptcChecksumState.Unavailable)
             notes.Add(new(MediaDateDiagnosticCode.IptcChecksumUnavailable, "A stored IPTC digest exists but the IIM bytes could not be verified."));
-        if (selected is not null && captures.Any(c => !Equivalent(c, selected)))
+        if (selected is not null && allCaptures.Any(c => !Equivalent(c, selected)))
             notes.Add(new(MediaDateDiagnosticCode.ConflictingCaptureDates, "Capture or recording metadata disagree."));
         if (selected is null && allowFallback)
         {
@@ -70,6 +71,8 @@ public static class MediaDateSelector
             }
             if (c.Id == selected?.Id)
                 return c with { SelectionStatus = DateSelectionStatus.Selected, ReasonCode = reason };
+            if (c.IsSecondaryRepresentation)
+                return c with { SelectionStatus = DateSelectionStatus.Excluded, ReasonCode = DateSelectionReason.SecondaryMetadataRepresentation };
             var (status, why) = c.SemanticKind switch
             {
                 MediaDateKind.Digitization => (DateSelectionStatus.Excluded, DateSelectionReason.DigitizationNotAllowed),
