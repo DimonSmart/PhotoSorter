@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net9.0-windows7.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
     <Nullable>disable</Nullable>
     <UseWPF>true</UseWPF>
 	<UseWindowsForms>true</UseWindowsForms>
@@ -12,18 +12,14 @@
     <None Remove="Images\folder.png" />
   </ItemGroup>
 
-  <ItemGroup>
-    <None Include="..\PhotoSorter.UI.WinForm\Pages\RadzenText.razor" Link="RadzenText.razor" />
-  </ItemGroup>
-
-  <ItemGroup>
+<ItemGroup>
     <Resource Include="Images\folder.png">
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
     </Resource>
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="System.IO.Abstractions" Version="21.1.7" />
+    <PackageReference Include="System.IO.Abstractions" />
   </ItemGroup>
 
 </Project>

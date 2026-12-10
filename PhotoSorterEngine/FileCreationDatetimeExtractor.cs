@@ -14,10 +14,6 @@ namespace PhotoSorterEngine
 {
     public class FileCreationDatetimeExtractor : IFileCreationDatetimeExtractor
     {
-        static FileCreationDatetimeExtractor()
-        {
-            FFmpegLoader.FFmpegPath = @"./FFmpeg";
-        }
         private IFileSystem _fileSystem { get; }
 
         public FileCreationDatetimeExtractor(IFileSystem fileSystem)
@@ -53,6 +49,7 @@ namespace PhotoSorterEngine
 
         public Result<DateTime, Exception> Extract(string fileName, bool useFileCreationDateIfNoExif)
         {
+            Exception? extractionError = null;
             var extension = Path.GetExtension(fileName);
             if (ext2Func.TryGetValue(extension, out var extractors))
             {
@@ -63,6 +60,7 @@ namespace PhotoSorterEngine
                     {
                         return result;
                     }
+                    extractionError = result.Error;
                 }
             }
 
@@ -71,7 +69,7 @@ namespace PhotoSorterEngine
                 return ExtractFileCreationDate(fileName);
             }
 
-            return Result.Fail<DateTime, Exception>(new Exception("No way to extract the image taken date"));
+            return Result.Fail<DateTime, Exception>(new Exception($"No way to extract the image taken date: {extractionError?.Message}", extractionError));
         }
 
         private static Result<DateTime, Exception> MetadataExtractorExtract(string fileName)
@@ -90,6 +88,7 @@ namespace PhotoSorterEngine
         {
             try
             {
+                FFmpegRuntime.EnsureConfigured();
                 using var fileinfo = MediaFile.Open(fileName);
                 if (fileinfo.Info.Metadata.Metadata.TryGetValue("creation_time", out var creationTimeAsString) && DateTime.TryParse(creationTimeAsString, out var creationTime))
                 {
@@ -98,7 +97,7 @@ namespace PhotoSorterEngine
             }
             catch (Exception exception)
             {
-                return Result.Fail<DateTime, Exception>(exception);
+                return Result.Fail<DateTime, Exception>(new InvalidOperationException($"FFmpeg could not read '{fileName}': {exception.Message}", exception));
             }
 
             return Result.Fail<DateTime, Exception>(new Exception("FFmediaToolkit extraction failed"));
