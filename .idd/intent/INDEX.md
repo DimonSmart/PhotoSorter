@@ -28,6 +28,7 @@ opened.
 
 | Document | Role | Area | Notes |
 | --- | --- | --- | --- |
-| IDD-0001 | Spec | Import and organization | Media, dates, folder patterns and related files |
-| IDD-0002 | Spec | Preview and execution | Entry points, conflicts and plan consistency |
+| IDD-0001 | Spec | Import and organization | Media, dates, folder patterns and complementary files |
+| IDD-0002 | Spec | Preview and execution | Optional preview, conflicts and plan consistency |
 | IDD-0003 | ADR | User interface | Uno Platform and replacement of prior interfaces |
+| IDD-0004 | ADR | Media metadata | Capture-date priority and timezone interpretation |
