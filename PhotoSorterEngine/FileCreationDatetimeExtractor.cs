@@ -1,141 +1,187 @@
-﻿using FFMediaToolkit;
 using FFMediaToolkit.Decoding;
 using MetadataExtractor;
 using MetadataExtractor.Formats.Avi;
 using MetadataExtractor.Formats.Exif;
 using MetadataExtractor.Formats.Iptc;
-using MetadataExtractor.Formats.QuickTime;
+using MetadataExtractor.Formats.Photoshop;
+using MetadataExtractor.Formats.Xmp;
 using PhotoSorterEngine.Interfaces;
-using ResultMonad;
-using System;
+using System.Globalization;
 using System.IO.Abstractions;
 
-namespace PhotoSorterEngine
+namespace PhotoSorterEngine;
+
+public class FileCreationDatetimeExtractor : IFileCreationDatetimeExtractor
 {
-    public class FileCreationDatetimeExtractor : IFileCreationDatetimeExtractor
+    private readonly IFileSystem _fileSystem;
+    private readonly Func<string, string?> _readFfmpeg;
+
+    public FileCreationDatetimeExtractor(IFileSystem fileSystem) : this(fileSystem, ReadFfmpeg) { }
+
+    public FileCreationDatetimeExtractor(IFileSystem fileSystem, Func<string, string?> readFfmpeg)
     {
-        private IFileSystem _fileSystem { get; }
+        _fileSystem = fileSystem;
+        _readFfmpeg = readFfmpeg;
+    }
 
-        public FileCreationDatetimeExtractor(IFileSystem fileSystem)
+    public MediaDateAnalysis Extract(string fileName, bool useFileCreationDateIfNoExif)
+    {
+        var candidates = new List<MediaDateCandidate>();
+        var diagnostics = new List<MediaDateDiagnostic>();
+        var checksum = IptcChecksumState.Absent;
+        var extension = Path.GetExtension(fileName);
+        // INSP is a still-image container; INSV is a video container.
+        bool video = MediaTypeExtensions.IsVideo(extension) &&
+            !extension.Equals(MediaTypeExtensions.Insp, StringComparison.OrdinalIgnoreCase);
+        try
         {
-            _fileSystem = fileSystem;
-        }
-
-        private readonly Dictionary<string, List<Func<string, Result<DateTime, Exception>>>> ext2Func =
-            new(StringComparer.InvariantCultureIgnoreCase)
-        {
-                { MediaTypeExtensions.Jpg, new List<Func<string, Result<DateTime, Exception>>> { MetadataExtractorExtract } },
-                { MediaTypeExtensions.Jpeg, new List<Func<string, Result<DateTime, Exception>>> { MetadataExtractorExtract } },
-                { MediaTypeExtensions.Png, new List<Func<string, Result<DateTime, Exception>>> { MetadataExtractorExtract } },
-                { MediaTypeExtensions.Heic, new List<Func<string, Result<DateTime, Exception>>> { MetadataExtractorExtract } },
-                { MediaTypeExtensions.Dng, new List<Func<string, Result<DateTime, Exception>>> { MetadataExtractorExtract } },
-
-
-                { MediaTypeExtensions.Avi, new List<Func<string, Result<DateTime, Exception>>> { FFmediaToolkitExtractorExtract } },
-                { MediaTypeExtensions.Mp4, new List<Func<string, Result<DateTime, Exception>>> { FFmediaToolkitExtractorExtract } },
-                { MediaTypeExtensions.Insp, new List<Func<string, Result<DateTime, Exception>>> { MetadataExtractorExtract, FFmediaToolkitExtractorExtract } },
-                { MediaTypeExtensions.Insv, new List<Func<string, Result<DateTime, Exception>>> { MetadataExtractorExtract, FFmediaToolkitExtractorExtract } },
-        };
-
-        private static readonly List<(string dictionary, string tag, int id)> dateTimeTags = new()
-        {
-                new ("Exif IFD0", "Date/Time", ExifDirectoryBase.TagDateTime),
-                new ("SubIFD", "Date/Time Original", ExifDirectoryBase.TagDateTimeOriginal),
-                new ("QuickTime Metadata Header", "Creation Date", QuickTimeMetadataHeaderDirectory.TagCreationDate),
-                new ("QuickTime Movie Header", "Created", QuickTimeMovieHeaderDirectory.TagCreated),
-                new ("IPTC", "Date Created", IptcDirectory.TagDateCreated),
-                new ("AVI", "Date/Time Original", AviDirectory.TagDateTimeOriginal)
-        };
-
-        public Result<DateTime, Exception> Extract(string fileName, bool useFileCreationDateIfNoExif)
-        {
-            Exception? extractionError = null;
-            var extension = Path.GetExtension(fileName);
-            if (ext2Func.TryGetValue(extension, out var extractors))
+            using var stream = _fileSystem.File.OpenRead(fileName);
+            bool quickTime = video && QuickTimeDateReader.IsQuickTime(stream);
+            if (quickTime)
             {
-                foreach (var extractor in extractors)
+                try { QuickTimeDateReader.Read(stream, candidates, diagnostics); }
+                catch (Exception ex) { diagnostics.Add(new(MediaDateDiagnosticCode.MetadataReadFailed, $"QuickTime: {ex.Message}")); }
+            }
+            stream.Position = 0;
+            IReadOnlyList<MetadataExtractor.Directory> directories = [];
+            try { directories = ImageMetadataReader.ReadMetadata(stream, fileName); }
+            catch (Exception ex) { diagnostics.Add(new(MediaDateDiagnosticCode.MetadataReadFailed, ex.Message)); }
+            CollectDirectories(directories, candidates, diagnostics);
+            if (directories.OfType<IptcDirectory>().Any())
+            {
+                var digest = directories.OfType<PhotoshopDirectory>()
+                    .Select(d => d.GetObject(PhotoshopDirectory.TagCaptionDigest)).OfType<byte[]>().FirstOrDefault();
+                try { checksum = IptcDigestReader.Read(stream, digest); }
+                catch (Exception ex)
                 {
-                    var result = extractor(fileName);
-                    if (result.IsSuccess)
+                    checksum = IptcChecksumState.Unavailable;
+                    diagnostics.Add(new(MediaDateDiagnosticCode.MetadataReadFailed, $"IPTC digest: {ex.Message}"));
+                }
+            }
+            if (video)
+            {
+                try
+                {
+                    var raw = _readFfmpeg(fileName);
+                    if (raw is not null)
                     {
-                        return result;
+                        var parsed = MediaDateParser.Parse(MediaDateSource.FFmpeg, "creation_time", raw, MediaDateKind.Recording);
+                        // FFmpeg can synthesize an ISO UTC string from a movie-header integer.
+                        // Do not mistake a matching synthesized UTC string for an explicit source offset.
+                        if (parsed.UtcOffset == TimeSpan.Zero && candidates.Any(c =>
+                            c.TimeZoneCertainty == TimeZoneCertainty.FormatConventionUtc &&
+                            c.SemanticKind == MediaDateKind.Recording && c.Date == parsed.Date && c.Time == parsed.Time))
+                            parsed = parsed with { TimeZoneCertainty = TimeZoneCertainty.FormatConventionUtc };
+                        candidates.Add(parsed);
                     }
-                    extractionError = result.Error;
                 }
+                catch (Exception ex) { diagnostics.Add(new(MediaDateDiagnosticCode.FFmpegUnavailable, ex.Message)); }
             }
-
-            if (useFileCreationDateIfNoExif)
-            {
-                return ExtractFileCreationDate(fileName);
-            }
-
-            return Result.Fail<DateTime, Exception>(new Exception($"No way to extract the image taken date: {extractionError?.Message}", extractionError));
+            if (candidates.Count == 0)
+                diagnostics.Add(new(MediaDateDiagnosticCode.NoMetadata, "No supported media date tags were found."));
+            AddFileDate("CreationTime", MediaDateKind.FileCreation, () => _fileSystem.File.GetCreationTimeUtc(fileName));
+            AddFileDate("LastWriteTime", MediaDateKind.FileModification, () => _fileSystem.File.GetLastWriteTimeUtc(fileName));
         }
+        catch (Exception ex)
+        {
+            diagnostics.Add(new(MediaDateDiagnosticCode.FileReadFailed, ex.Message));
+        }
+        return MediaDateSelector.Select(candidates, video, useFileCreationDateIfNoExif, checksum, diagnostics);
 
-        private static Result<DateTime, Exception> MetadataExtractorExtract(string fileName)
+        void AddFileDate(string tag, MediaDateKind kind, Func<DateTime> read)
         {
             try
             {
-                return Extract(ImageMetadataReader.ReadMetadata(fileName));
+                var date = read();
+                candidates.Add(MediaDateParser.FromUtc(MediaDateSource.FileSystem, tag,
+                    date.ToString("O", CultureInfo.InvariantCulture), date, kind, TimeZoneCertainty.FileSystemUtc));
             }
-            catch (MetadataExtractor.ImageProcessingException exception)
-            {
-                return Result.Fail<DateTime, Exception>(exception);
-            }
+            catch (Exception ex) { diagnostics.Add(new(MediaDateDiagnosticCode.FileReadFailed, $"{tag}: {ex.Message}")); }
         }
+    }
 
-        private static Result<DateTime, Exception> FFmediaToolkitExtractorExtract(string fileName)
+    private static string? ReadFfmpeg(string fileName)
+    {
+        FFmpegRuntime.EnsureConfigured();
+        using var file = MediaFile.Open(fileName);
+        return file.Info.Metadata.Metadata.TryGetValue("creation_time", out var raw) ? raw : null;
+    }
+
+    public static void CollectDirectories(IReadOnlyList<MetadataExtractor.Directory> directories,
+        ICollection<MediaDateCandidate> candidates, ICollection<MediaDateDiagnostic> diagnostics)
+    {
+        foreach (var directory in directories)
         {
+            foreach (var error in directory.Errors)
+                diagnostics.Add(new(MediaDateDiagnosticCode.MetadataReadFailed, $"{directory.Name}: {error}"));
             try
             {
-                FFmpegRuntime.EnsureConfigured();
-                using var fileinfo = MediaFile.Open(fileName);
-                if (fileinfo.Info.Metadata.Metadata.TryGetValue("creation_time", out var creationTimeAsString) && DateTime.TryParse(creationTimeAsString, out var creationTime))
+                switch (directory)
                 {
-                    return Result.Ok<DateTime, Exception>(creationTime);
-                }
-            }
-            catch (Exception exception)
-            {
-                return Result.Fail<DateTime, Exception>(new InvalidOperationException($"FFmpeg could not read '{fileName}': {exception.Message}", exception));
-            }
-
-            return Result.Fail<DateTime, Exception>(new Exception("FFmediaToolkit extraction failed"));
-        }
-
-        private Result<DateTime, Exception> ExtractFileCreationDate(string fileName)
-        {
-            try
-            {
-                return Result.Ok<DateTime, Exception>(_fileSystem.File.GetCreationTime(fileName));
-
-            }
-            catch (Exception getFileCreationTimeException)
-            {
-                return Result.Fail<DateTime, Exception>(getFileCreationTimeException);
-            }
-        }
-
-        private static Result<DateTime, Exception> Extract(IReadOnlyList<MetadataExtractor.Directory> directories)
-        {
-            foreach (var dateTimeTag in dateTimeTags)
-            {
-                foreach (var dictionary in directories.Where(d => d.Name == dateTimeTag.dictionary))
-                {
-                    try
+                    case ExifSubIfdDirectory sub:
+                        Exif(sub, 0x9003, "DateTimeOriginal", MediaDateKind.OriginalCapture, 0x9011, 0x9291);
+                        Exif(sub, 0x9004, "DateTimeDigitized", MediaDateKind.Digitization, 0x9012, 0x9292);
+                        break;
+                    case ExifIfd0Directory ifd:
+                        var related = directories.OfType<ExifSubIfdDirectory>().FirstOrDefault(d => ReferenceEquals(d.Parent, ifd));
+                        Exif(ifd, 0x0132, "DateTime", MediaDateKind.Modification, 0x9010, 0x9290, related);
+                        Exif(ifd, 0x9003, "DateTimeOriginal", MediaDateKind.OriginalCapture, 0x9011, 0x9291, related);
+                        Exif(ifd, 0x9004, "DateTimeDigitized", MediaDateKind.Digitization, 0x9012, 0x9292, related);
+                        break;
+                    case XmpDirectory xmp:
                     {
-                        if (dictionary.TryGetDateTime(dateTimeTag.id, out var dateTime))
+                        var properties = xmp.GetXmpProperties();
+                        Xmp("photoshop:DateCreated", MediaDateKind.OriginalCapture);
+                        Xmp("xmp:CreateDate", MediaDateKind.Digitization);
+                        Xmp("xmp:ModifyDate", MediaDateKind.Modification);
+                        break;
+                        void Xmp(string tag, MediaDateKind kind)
                         {
-                            return Result.Ok<DateTime, Exception>(dateTime);
+                            if (properties.TryGetValue(tag, out var raw))
+                                candidates.Add(MediaDateParser.Parse(MediaDateSource.Xmp, tag, raw, kind));
                         }
                     }
-                    catch (Exception)
-                    {
-                    }
+                    case IptcDirectory iptc:
+                        Iptc(iptc, IptcDirectory.TagDateCreated, IptcDirectory.TagTimeCreated, "DateCreated + TimeCreated", MediaDateKind.OriginalCapture);
+                        Iptc(iptc, IptcDirectory.TagDigitalDateCreated, IptcDirectory.TagDigitalTimeCreated, "DigitalCreationDate + DigitalCreationTime", MediaDateKind.Digitization);
+                        break;
+                    case AviDirectory avi when avi.GetString(AviDirectory.TagDateTimeOriginal) is string raw:
+                        var parsed = MediaDateParser.Parse(MediaDateSource.Avi, "DateTimeOriginal", raw, MediaDateKind.Recording);
+                        if (!parsed.Date.HasValue && DateTime.TryParseExact(raw.Trim().TrimEnd('\0'),
+                            ["ddd MMM d HH:mm:ss yyyy", "ddd MMM dd HH:mm:ss yyyy"],
+                            CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var dt))
+                            parsed = MediaDateParser.Parse(MediaDateSource.Avi, "DateTimeOriginal",
+                                dt.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture), MediaDateKind.Recording) with { RawValue = raw };
+                        candidates.Add(parsed);
+                        break;
                 }
             }
+            catch (Exception ex) { diagnostics.Add(new(MediaDateDiagnosticCode.MetadataReadFailed, $"{directory.Name}: {ex.Message}")); }
+        }
 
-            return Result.Fail<DateTime, Exception>(new Exception("MetadataExtractor extraction failed"));
+        void Exif(MetadataExtractor.Directory directory, int date, string tag, MediaDateKind kind, int offset, int fraction,
+            MetadataExtractor.Directory? related = null)
+        {
+            if (directory.GetString(date) is string raw)
+                candidates.Add(MediaDateParser.Parse(MediaDateSource.Exif, tag, raw, kind,
+                    directory.GetString(offset) ?? related?.GetString(offset), directory.GetString(fraction) ?? related?.GetString(fraction)));
+        }
+
+        void Iptc(IptcDirectory directory, int date, int time, string tag, MediaDateKind kind)
+        {
+            var rawDate = directory.GetString(date);
+            var rawTime = directory.GetString(time);
+            if (rawDate is not null || rawTime is not null)
+            {
+                // In TIFF/DNG, an IIM block in IFD0 takes precedence over a duplicate
+                // inside its Photoshop resources. The digest reader uses that same block.
+                bool secondary = directory.Parent is PhotoshopDirectory photoshop &&
+                    photoshop.Parent is ExifIfd0Directory ifd &&
+                    directories.OfType<IptcDirectory>().Any(d => ReferenceEquals(d.Parent, ifd));
+                candidates.Add(MediaDateParser.Parse(MediaDateSource.Iptc, tag,
+                    (rawDate ?? "") + (string.IsNullOrWhiteSpace(rawTime) ? "" : "T" + rawTime), kind)
+                    with { IsSecondaryRepresentation = secondary });
+            }
         }
     }
 }

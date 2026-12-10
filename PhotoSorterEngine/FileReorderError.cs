@@ -1,4 +1,6 @@
-﻿namespace PhotoSorterEngine
+namespace PhotoSorterEngine;
+
+public record FileReorderError(string OriginalFileName, string Error)
 {
-    public record FileReorderError(string OriginalFileName, string Error);
+    public MediaDateAnalysis? DateAnalysis { get; init; }
 }

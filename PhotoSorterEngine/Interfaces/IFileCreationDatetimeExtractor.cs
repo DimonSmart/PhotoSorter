@@ -1,9 +1,6 @@
-﻿using ResultMonad;
+namespace PhotoSorterEngine.Interfaces;
 
-namespace PhotoSorterEngine.Interfaces
+public interface IFileCreationDatetimeExtractor
 {
-    public interface IFileCreationDatetimeExtractor
-    {
-        Result<DateTime, Exception> Extract(string fileName, bool UseFileCreationDateIfNoExif);
-    }
+    MediaDateAnalysis Extract(string fileName, bool UseFileCreationDateIfNoExif);
 }
