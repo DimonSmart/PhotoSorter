@@ -17,7 +17,9 @@ public static class QuickTimeDateReader
         Span<byte> type = stackalloc byte[4];
         stream.ReadExactly(type);
         return type.SequenceEqual("ftyp"u8) || type.SequenceEqual("moov"u8)
-            || type.SequenceEqual("mdat"u8) || type.SequenceEqual("free"u8) || type.SequenceEqual("wide"u8);
+            || type.SequenceEqual("mdat"u8) || type.SequenceEqual("free"u8) || type.SequenceEqual("wide"u8)
+            || type.SequenceEqual("skip"u8) || type.SequenceEqual("uuid"u8) || type.SequenceEqual("styp"u8)
+            || type.SequenceEqual("pdin"u8) || type.SequenceEqual("pnot"u8);
     }
 
     public static void Read(Stream stream, ICollection<MediaDateCandidate> candidates,

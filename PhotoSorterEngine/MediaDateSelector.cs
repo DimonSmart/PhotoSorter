@@ -39,8 +39,14 @@ public static class MediaDateSelector
                 else if (exif is null && xmp is not null && !PredictedIimMatches(xmp, iptc))
                     selected = iptc;
             }
-            if (new[] { exif, xmp, iptc }.Count(c => c is not null) > 1)
-                reason = DateSelectionReason.MetadataReconciliation;
+            if (selected == iptc && iptc is not null && (exif is not null || xmp is not null))
+                reason = DateSelectionReason.IptcChanged;
+            else if (selected == exif && exif is not null)
+                reason = iptc is not null ? DateSelectionReason.ExifPreferredOverIptc :
+                    xmp is not null ? DateSelectionReason.ExifPreferredOverXmp : DateSelectionReason.PreferredCaptureSource;
+            else if (selected == xmp && xmp is not null && iptc is not null)
+                reason = checksum == IptcChecksumState.Mismatch ?
+                    DateSelectionReason.XmpPredictedIimMatches : DateSelectionReason.XmpPreferredOverIptc;
         }
         if (checksum == IptcChecksumState.Mismatch)
             notes.Add(new(MediaDateDiagnosticCode.IptcChecksumMismatch, "The stored IPTC digest does not match the original IIM bytes."));
@@ -75,7 +81,7 @@ public static class MediaDateSelector
             };
             return c with { SelectionStatus = status, ReasonCode = why };
         }).ToArray();
-        return new(classified.SingleOrDefault(c => c.SelectionStatus == DateSelectionStatus.Selected), classified, notes.ToArray());
+        return new(classified.SingleOrDefault(c => c.SelectionStatus == DateSelectionStatus.Selected), classified, notes.ToArray()) { IptcChecksum = checksum };
     }
 
     private static int VideoRank(MediaDateCandidate c) => c.TimeZoneCertainty switch

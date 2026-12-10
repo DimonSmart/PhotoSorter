@@ -166,7 +166,7 @@ Main parameters:
     ""SourceDirectory"" - Full path to source folder. Example: ""D:\\DCIM\\"",
     ""DestinationDirectory"" - Full path to destination folder. Example: ""C:\\Photos\\"",
     ""NamePattern"" - Destination subfolders naming strategy. Example: ""%YYYY%\\%Comment%%YYYY%-%MM%-%DD%%Comment%"",
-    ""UseFileCreationDateIfNoExif"" - If it's impossible to extract file creation date - use filesystem file creation date
+    ""UseFileCreationDateIfNoExif"" - Use filesystem creation date when capture/recording metadata are unavailable
     ""DateDiagnostics"" - true to print every candidate, reason and diagnostic
 ";
         private void ShowHelp()
@@ -228,6 +228,7 @@ Main parameters:
 
         private void LogCandidates(string file, MediaDateAnalysis analysis)
         {
+            _logger.LogInformation("{File}: IPTC checksum: {Checksum}", file, analysis.IptcChecksum);
             foreach (var c in analysis.Candidates)
                 _logger.LogInformation("{File}: #{Id} {Source}/{Tag} raw={Raw}; date={Date} time={Time} offset={Offset}; {Certainty}; {Kind}; {Status}; {Reason}",
                     file, c.Id, c.Source, c.TagName, c.RawValue, c.Date, c.Time, c.UtcOffset, c.TimeZoneCertainty,

@@ -172,7 +172,7 @@ public class MediaDateAnalysisTests
     [Fact]
     public void T20_TimezoneIndependent()
     {
-        // The same test also runs on CI with different TZ settings.
+        // A separate isolated test also runs under multiple actual local zones.
         var c = Date(MediaDateSource.Exif, "2024:12:31 23:45:00");
         Assert.Equal(new DateOnly(2024, 12, 31), c.Date);
         Assert.Equal(new TimeOnly(23, 45), c.Time);

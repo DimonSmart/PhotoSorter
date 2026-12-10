@@ -8,7 +8,8 @@ public enum DateSelectionReason
 {
     PreferredCaptureSource, MetadataReconciliation, HigherPriorityCandidateExists, MatchingMetadata,
     DigitizationNotAllowed, ModificationNotAllowed, FileSystemFallback, FileSystemFallbackDisabled,
-    InvalidValue, UnsupportedSemanticKind
+    InvalidValue, UnsupportedSemanticKind,
+    ExifPreferredOverXmp, ExifPreferredOverIptc, IptcChanged, XmpPreferredOverIptc, XmpPredictedIimMatches
 }
 public enum MediaDateDiagnosticCode
 {
@@ -30,4 +31,5 @@ public sealed record MediaDateAnalysis(
     IReadOnlyList<MediaDateDiagnostic> Diagnostics)
 {
     public DateOnly? OrganizationDate => Selected?.Date;
+    public IptcChecksumState IptcChecksum { get; init; }
 }

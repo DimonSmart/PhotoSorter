@@ -28,10 +28,16 @@ try {
     try {
         Invoke-DotnetChecked $published --PhotoSorter:Action=Help
         $parameters = @("--PhotoSorter:SourceDirectory=$source", "--PhotoSorter:DestinationDirectory=$destination", '--PhotoSorter:NamePattern=%YYYY%/%MM%', '--PhotoSorter:UseFileCreationDateIfNoExif=false')
-        Invoke-DotnetChecked $published @parameters --PhotoSorter:Action=TestOnly
+        $preview = & dotnet $published @parameters --PhotoSorter:Action=TestOnly --PhotoSorter:DateDiagnostics=true
+        if ($LASTEXITCODE -ne 0) { throw "Preview failed: $LASTEXITCODE" }
+        $preview | Write-Output
+        $previewText = $preview -join "`n"
+        foreach ($expected in @('2008-05-30', 'Exif/DateTimeOriginal', 'DigitizationNotAllowed', 'ModificationNotAllowed', 'FileSystemFallbackDisabled')) {
+            if (!$previewText.Contains($expected)) { throw "Date diagnostics missing: $expected" }
+        }
         if ((Get-FileHash $photo).Hash -ne $hash -or @(Get-ChildItem $destination -Recurse -File).Count -ne 0) { throw 'TestOnly modified files' }
         Invoke-DotnetChecked $published @parameters --PhotoSorter:Action=Sort --PhotoSorter:UseCopyInsteadOfMove=true
-        $copied = Join-Path $destination '2008/07/photo.jpg'
+        $copied = Join-Path $destination '2008/05/photo.jpg'
         if (!(Test-Path $photo) -or (Get-FileHash $copied).Hash -ne $hash) { throw 'Copy smoke failed' }
         Remove-Item $copied
         Invoke-DotnetChecked $published @parameters --PhotoSorter:Action=Sort --PhotoSorter:UseCopyInsteadOfMove=false
