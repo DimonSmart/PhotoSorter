@@ -19,7 +19,12 @@ jobs:
           dotnet-version: '9.0.x'
       - name: Record original tests
         continue-on-error: true
-        run: dotnet test PhotoSorterEngineTests/PhotoSorterEngineTests.csproj -c Release --logger "trx;LogFileName=baseline.trx" --results-directory TestResults
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force TestResults | Out-Null
+          $report = Join-Path (Resolve-Path TestResults) 'baseline.xml'
+          dotnet run --project PhotoSorterEngineTests/PhotoSorterEngineTests.csproj -c Release -- -xml $report
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -67,6 +72,11 @@ jobs:
           }
       - name: Engine tests
         run: dotnet test PhotoSorterEngineTests/PhotoSorterEngineTests.csproj -c Release --no-build --logger "trx;LogFileName=engine.trx" --results-directory TestResults
+      - name: Verify test discovery
+        shell: pwsh
+        run: |
+          [xml]$trx = Get-Content TestResults/engine.trx
+          if ([int]$trx.TestRun.ResultSummary.Counters.total -lt 15) { throw 'Expected at least 15 test cases' }
       - name: CLI smoke tests
         shell: pwsh
         run: ./scripts/cli-smoke.ps1
