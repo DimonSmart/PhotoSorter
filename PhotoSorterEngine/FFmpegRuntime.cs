@@ -29,15 +29,15 @@ internal static class FFmpegRuntime
         }
 
         string[] names = OperatingSystem.IsWindows()
-            ? ["avcodec-59.dll", "avformat-59.dll", "avutil-57.dll", "swresample-4.dll", "swscale-6.dll"]
+            ? ["avcodec-60.dll", "avformat-60.dll", "avutil-58.dll", "swresample-4.dll", "swscale-7.dll"]
             : OperatingSystem.IsMacOS()
-                ? ["libavcodec.59.dylib", "libavformat.59.dylib", "libavutil.57.dylib", "libswresample.4.dylib", "libswscale.6.dylib"]
+                ? ["libavcodec.60.dylib", "libavformat.60.dylib", "libavutil.58.dylib", "libswresample.4.dylib", "libswscale.7.dylib"]
                 : OperatingSystem.IsLinux()
-                    ? ["libavcodec.so.59", "libavformat.so.59", "libavutil.so.57", "libswresample.so.4", "libswscale.so.6"]
+                    ? ["libavcodec.so.60", "libavformat.so.60", "libavutil.so.58", "libswresample.so.4", "libswscale.so.7"]
                     : throw new PlatformNotSupportedException($"FFmpeg is not configured for {rid}.");
         var missing = names.Where(name => !File.Exists(Path.Combine(folder, name))).ToArray();
         if (missing.Length != 0)
-            throw new InvalidOperationException($"FFmpeg 5 shared libraries for {rid} ({architecture}) are missing in '{folder}': {string.Join(", ", missing)}. Set PHOTOSORTER_FFMPEG_PATH to an absolute path containing compatible libraries.");
+            throw new InvalidOperationException($"FFmpeg 6 shared libraries for {rid} ({architecture}) are missing in '{folder}': {string.Join(", ", missing)}. Set PHOTOSORTER_FFMPEG_PATH to an absolute path containing compatible libraries, or on Windows run scripts/install-ffmpeg.ps1 before building.");
 
         FFmpegLoader.FFmpegPath = folder;
         return true;

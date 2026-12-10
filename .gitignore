@@ -431,3 +431,6 @@ $RECYCLE.BIN/
 !.vscode/tasks.json
 !.vscode/launch.json
 !.vscode/extensions.json
+
+# Restored native FFmpeg distribution (see scripts/install-ffmpeg.ps1)
+/PhotoSorterEngine/FFmpeg/win-x64/

@@ -12,6 +12,9 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.WebView.WindowsForms" />
     <PackageReference Include="MudBlazor" />
     <PackageReference Include="Radzen.Blazor" />
+    <!-- Override vulnerable transitive versions in the legacy hybrid UI. -->
+    <PackageReference Include="Microsoft.Extensions.Validation" />
+    <PackageReference Include="System.Linq.Dynamic.Core" />
     <PackageReference Include="System.IO.Abstractions" />
   </ItemGroup>
 

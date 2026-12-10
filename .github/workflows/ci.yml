@@ -43,11 +43,18 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Install pinned FFmpeg 6 shared libraries (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/install-ffmpeg.ps1
       - name: Restore and build all projects (Windows)
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           dotnet restore PhotoSorter.sln
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet build PhotoSorter.sln -c Release --no-restore
+          exit $LASTEXITCODE
       - name: Restore and build portable projects
         if: runner.os != 'Windows'
         shell: pwsh
