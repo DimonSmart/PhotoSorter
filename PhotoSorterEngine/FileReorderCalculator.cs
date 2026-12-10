@@ -29,25 +29,26 @@ namespace PhotoSorterEngine
                         Ok: fileMoveCalculationResults.Count,
                         Errors: fileMoveRequestsWithErrors.Count,
                         CurrentFile: file));
-                var dateTime = _fileCreationDatetimeExtractor.Extract(file, sortParameters.UseFileCreationDateIfNoExif);
-                if (dateTime.IsSuccess)
+                var analysis = _fileCreationDatetimeExtractor.Extract(file, sortParameters.UseFileCreationDateIfNoExif);
+                if (analysis.OrganizationDate is DateOnly date)
                 {
 
-                    if (IsAlreadyInPlace(file, dateTime.Value, sortParameters.DestinationFolder, sortParameters.NamePattern, true, out var actualLocation))
+                    var dateTime = date.ToDateTime(TimeOnly.MinValue); // Renamer uses calendar components only.
+                    if (IsAlreadyInPlace(file, dateTime, sortParameters.DestinationFolder, sortParameters.NamePattern, true, out var actualLocation))
                     {
-                        fileMoveCalculationResults.Add(new FileReorderRequest(file, actualLocation, true, "On the spot"));
+                        fileMoveCalculationResults.Add(new FileReorderRequest(file, actualLocation, true, "On the spot") { DateAnalysis = analysis });
                         continue;
                     }
 
-                    var newFileName = _renamer.Rename(file, dateTime.Value, sortParameters.DestinationFolder, sortParameters.NamePattern);
+                    var newFileName = _renamer.Rename(file, dateTime, sortParameters.DestinationFolder, sortParameters.NamePattern);
                     newFileName = RemoveCommentTag(newFileName);
 
                     // Move needed
-                    fileMoveCalculationResults.Add(new FileReorderRequest(file, newFileName, false, string.Empty));
+                    fileMoveCalculationResults.Add(new FileReorderRequest(file, newFileName, false, string.Empty) { DateAnalysis = analysis });
                 }
                 else
                 {
-                    fileMoveRequestsWithErrors.Add(new FileReorderError(file, dateTime.Error.Message));
+                    fileMoveRequestsWithErrors.Add(new FileReorderError(file, string.Join("; ", analysis.Diagnostics.Select(d => d.Message))) { DateAnalysis = analysis });
                 }
             }
 

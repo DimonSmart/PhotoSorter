@@ -14,6 +14,7 @@ public class FFmpegSmokeTests
 
         var fixture = Path.Combine(AppContext.BaseDirectory, "TestData", "smoke.mp4");
         var result = new FileCreationDatetimeExtractor(new FileSystem()).Extract(fixture, false);
-        Assert.True(result.IsSuccess, result.IsSuccess ? null : result.Error.ToString());
+        Assert.NotNull(result.Selected);
+        Assert.Contains(result.Candidates, c => c.Source == MediaDateSource.FFmpeg && c.Date.HasValue);
     }
 }

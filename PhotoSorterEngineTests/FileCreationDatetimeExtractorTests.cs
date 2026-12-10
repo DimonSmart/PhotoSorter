@@ -26,8 +26,9 @@ namespace PhotoSorterEngineTests
             var expectedDateTime = DateTime.Parse(datetime, null, DateTimeStyles.RoundtripKind);
             var fixture = Path.Combine(AppContext.BaseDirectory, sourceFileName.Replace('\\', Path.DirectorySeparatorChar));
             var result = _fileCreationDatetimeExtractor.Extract(fixture, false);
-            result.IsSuccess.Should().Be(true);
-            result.Value.Should().Be(expectedDateTime);
+            result.Selected.Should().NotBeNull();
+            result.Selected!.Date.Should().Be(DateOnly.FromDateTime(expectedDateTime));
+            result.Selected.Time.Should().Be(TimeOnly.FromDateTime(expectedDateTime));
         }
     }
 }

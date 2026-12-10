@@ -14,15 +14,15 @@ namespace PhotoSorterEngine
             CultureInfo enUs = new CultureInfo("en-US");
             var substDict = new Dictionary<string, string>()
             {
-                { "%YYYY%", dateTime.ToString("yyyy")},
-                { "%MM%", dateTime.ToString("MM") },
+                { "%YYYY%", dateTime.ToString("yyyy", CultureInfo.InvariantCulture)},
+                { "%MM%", dateTime.ToString("MM", CultureInfo.InvariantCulture) },
                 { "%MMM%", dateTime.ToString("MMM") },
                 { "%MMM_ENG%", dateTime.ToString("MMM", enUs) },
                 { "%MMMM_ENG%", dateTime.ToString("MMMM", enUs) },
-                { "%MMMM_ENG_LOWER%", dateTime.ToString("MMMM", enUs).ToLower() },
+                { "%MMMM_ENG_LOWER%", dateTime.ToString("MMMM", enUs).ToLowerInvariant() },
                 { "%MMMM%", dateTime.ToString("MMMM") },
-                { "%d%", dateTime.ToString("d") },
-                { "%dd%", dateTime.ToString("dd") },
+                { "%d%", dateTime.ToString("%d", CultureInfo.InvariantCulture) },
+                { "%dd%", dateTime.ToString("dd", CultureInfo.InvariantCulture) },
             };
 
             foreach (var pair in substDict)
