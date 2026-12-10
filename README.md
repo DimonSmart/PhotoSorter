@@ -1,3 +1,3 @@
-![PhotoSorter banner](assets/photosorter-banner.jpg)
+![PhotoSorter banner](assets/photosorter-banner.webp)
 
 # PhotoSorter
