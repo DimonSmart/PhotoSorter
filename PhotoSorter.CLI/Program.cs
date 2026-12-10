@@ -2,7 +2,6 @@
 using Microsoft.Extensions.Hosting;
 using PhotoSorterEngine.Interfaces;
 using PhotoSorterEngine;
-using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using DimonSmart.FileByContentComparer;
 
@@ -12,9 +11,8 @@ namespace PhotoSorter.CLI
     {
         public static async Task Main(string[] args)
         {
-            Console.WriteLine("Hello, World!");
             await Host.CreateDefaultBuilder(args)
-            .UseContentRoot(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)!)
+            .UseContentRoot(AppContext.BaseDirectory)
             .ConfigureServices((hostContext, services) =>
             {
                 services

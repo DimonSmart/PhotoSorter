@@ -42,7 +42,7 @@ namespace PhotoSorter.CLI
 
             _appLifetime.ApplicationStarted.Register(() =>
             {
-                Task.Run(async () =>
+                Task.Run(() =>
                 {
                     try
                     {
@@ -68,14 +68,15 @@ namespace PhotoSorter.CLI
         {
             _logger.LogInformation("PhotoSorter started!");
 
-            var parameters = GetPhotoSorterParameters(_photoSorterSettings);
-            ShowPhotoSorterParameters(parameters);
-
-            if (parameters.Action == PhotoSorterActions.Help)
+            var action = _photoSorterSettings.Value.Action;
+            if (!Enum.IsDefined(action) || action == PhotoSorterActions.Help)
             {
                 ShowHelp();
                 return;
             }
+
+            var parameters = GetPhotoSorterParameters(_photoSorterSettings);
+            ShowPhotoSorterParameters(parameters);
 
             var sourceFiles = _fileEnumerator.EnumerateFiles(parameters.SourceDirectory, MediaType.All);
             _logger.LogInformation("Files to sort:'{FilesCount}'", sourceFiles.Files.Count);
@@ -140,7 +141,7 @@ namespace PhotoSorter.CLI
         private const string HelpText =
 $@" PhotoSorter.CLI.exe
 {nameof(PhotoSorterActions.Help)}
-Mo more than this text.
+Show this help without requiring source or destination folders.
 
 {nameof(PhotoSorterActions.TestOnly)}
 This action perform all preparations and calculations, except
@@ -148,7 +149,7 @@ the real files (copying/moving).
 
 {nameof(PhotoSorterActions.Sort)}
 This action perform files sorting.
-We recomment to set option UseCopy to perform copy-style photo sorting.
+We recommend setting UseCopyInsteadOfMove to perform copy-style photo sorting.
 
 The are two main usage styles:
 First: Source directory pointed to removable drive, Destination - pointed to you photo storage
@@ -159,7 +160,8 @@ In this case we perform onplace sorting.
 It's better to use move style operation option to avoid files duplication
 
 Main parameters:
-    ""Action"" - [{nameof(PhotoSorterActions.TestOnly)}, {nameof(PhotoSorterActions.Sort)}]
+    Use the PhotoSorter: prefix for command-line configuration keys.
+    ""Action"" - [{nameof(PhotoSorterActions.Help)}, {nameof(PhotoSorterActions.TestOnly)}, {nameof(PhotoSorterActions.Sort)}]
     ""SourceDirectory"" - Full path to source folder. Example: ""D:\\DCIM\\"",
     ""DestinationDirectory"" - Full path to destination folder. Example: ""C:\\Photos\\"",
     ""NamePattern"" - Destination subfolders naming strategy. Example: ""%YYYY%\\%Comment%%YYYY%-%MM%-%DD%%Comment%"",

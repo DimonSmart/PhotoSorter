@@ -1,49 +1,42 @@
-﻿using DimonSmart.FileByContentComparer;
-using FluentAssertions;
+using DimonSmart.FileByContentComparer;
 using PhotoSorterEngine;
 using System.IO.Abstractions;
 using static PhotoSorterEngine.MediaTypeExtensions;
 
-namespace PhotoSorterEngineTests
+namespace PhotoSorterEngineTests;
+
+public class FileReorderCalculatorTests
 {
-    public class FileReorderCalculatorTests : TestsBase
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FileSorterPositiveTest(bool copy)
     {
-        public FileReorderCalculatorTests(ITestOutputHelper testOutputHelper) : base(testOutputHelper)
+        var root = Directory.CreateTempSubdirectory("photosorter-");
+        try
         {
+            var source = root.CreateSubdirectory("source");
+            var destination = root.CreateSubdirectory("destination");
+            var fixture = Path.Combine(AppContext.BaseDirectory, "TestData", "Canon", "Canon_40D.jpg");
+            var input = Path.Combine(source.FullName, "photo.jpg");
+            File.Copy(fixture, input);
+            var original = File.ReadAllBytes(input);
+            var fs = new FileSystem();
+            var calculator = new FileReorderCalculator(new Renamer(), new FileCreationDatetimeExtractor(fs));
+            var plan = calculator.Calculate(new FileEnumerator().EnumerateFiles(source.FullName, MediaType.All),
+                new ReorderParameters(destination.FullName, @"%YYYY%\%MM%", false));
+            Assert.Empty(plan.Errors);
+            var request = Assert.Single(plan.FileReorderRequests);
+            Assert.Equal(original, File.ReadAllBytes(input));
+            Assert.Empty(Directory.GetFiles(destination.FullName, "*", SearchOption.AllDirectories));
+            var mover = new FileReorderer(new FileByContentComparer(), fs);
+            mover.Reorder(new FileReorderParameters { UseCopyInsteadOfMove = copy, ComplimentaryFileExtensionsToDelete = [] }, request);
+            Assert.Equal(original, File.ReadAllBytes(request.DestinationFileName));
+            Assert.Equal(copy, File.Exists(input));
         }
-
-        [Fact(Skip = "Check file locations before run")]
-        public void FileSorterPositiveTest()
+        finally
         {
-            var fileCreationDatetimeExtractor = new FileCreationDatetimeExtractor(new FileSystem());
-            var renamer = new Renamer();
-            var sourceFiles = new FileEnumerator()
-                .EnumerateFiles(@"F:\DCIM", MediaType.All);
-
-            var result = new FileReorderCalculator(renamer, fileCreationDatetimeExtractor)
-                .Calculate(sourceFiles,
-                           new ReorderParameters(
-                               @"D:\Temp",
-                               @"%YYYY%\%Comment%%YYYY%-%MM%-%DD%%Comment%",
-                               UseFileCreationDateIfNoExif: false));
-
-            File.WriteAllLines(@"C:\temp\1.txt", result.FileReorderRequests.Where(r => !r.AlreadyInPlace).Select(s => s.SourceFileName + " " + s.DestinationFileName));
-            File.WriteAllLines(@"C:\temp\2.txt", result.Errors.Select(s => s.OriginalFileName + " " + s.Error));
-
-            var fileMover = new FileReorderer(new FileByContentComparer(), new FileSystem());
-            var options = new FileReorderParameters
-            {
-                UseCopyInsteadOfMove = true,
-                ComplimentaryFileExtensionsToDelete = new List<string> { ".aac" }
-            };
-
-            var moveResults = new List<FileReorderResult>();
-            foreach (var item in result.FileReorderRequests)
-            {
-                moveResults.Add(fileMover.Reorder(options, item));
-            }
-
-            File.WriteAllLines(@"C:\temp\3.txt", moveResults.Select(s => s.Source + " -> " + s.Destination + " = " + s.Description));
+            root.Delete(true);
         }
     }
 }

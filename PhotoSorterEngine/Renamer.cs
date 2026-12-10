@@ -1,5 +1,4 @@
-﻿using Functional.Maybe;
-using PhotoSorterEngine.Interfaces;
+﻿using PhotoSorterEngine.Interfaces;
 using System.Globalization;
 
 namespace PhotoSorterEngine
@@ -31,6 +30,7 @@ namespace PhotoSorterEngine
                 pattern = pattern.Replace(pair.Key, pair.Value, StringComparison.InvariantCultureIgnoreCase);
             }
 
+            pattern = pattern.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
             var fileName = Path.GetFileName(sourceFileName);
             var fullResultPath = Path.Combine(destinationFolder, pattern, fileName);
             return fullResultPath;

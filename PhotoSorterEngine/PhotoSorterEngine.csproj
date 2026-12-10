@@ -1,41 +1,22 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <EnablePackageVulnerabilities>false</EnablePackageVulnerabilities>
+    <TargetFramework>net10.0</TargetFramework>
+
+
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="DimonSmart.FileByContentComparer" Version="2.2.4" />
-    <PackageReference Include="FFMediaToolkit" Version="4.5.1" />
-    <PackageReference Include="Functional.Maybe" Version="2.0.20" />
-    <PackageReference Include="MetadataExtractor" Version="2.8.1" />
-    <PackageReference Include="ResultMonad" Version="1.0.1" />
-    <PackageReference Include="System.IO.Abstractions" Version="21.1.7" />
+    <PackageReference Include="DimonSmart.FileByContentComparer" />
+    <PackageReference Include="FFMediaToolkit" />
+    <PackageReference Include="Functional.Maybe" />
+    <PackageReference Include="MetadataExtractor" />
+    <PackageReference Include="ResultMonad" />
+    <PackageReference Include="System.IO.Abstractions" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Folder Include="FFmpeg\" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <None Update="FFmpeg\avcodec-59.dll">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Update="FFmpeg\avformat-59.dll">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Update="FFmpeg\avutil-57.dll">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Update="FFmpeg\swresample-4.dll">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-    <None Update="FFmpeg\swscale-6.dll">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
+  <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+    <None Update="FFmpeg/win-x64/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

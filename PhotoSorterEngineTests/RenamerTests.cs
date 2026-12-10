@@ -25,8 +25,12 @@ namespace PhotoSorterEngineTests
         [InlineData(@"X:\TestData\Photos\Heap\Canon_40D.jpg", @"%YYYY%\%MMMM_ENG_LOWER%\%DD%", @"X:\TestData\Photos\2008\july\31\Canon_40D.jpg")]
         public void RenameOkTest(string sourceFileName, string namePattern, string expectedFileName)
         {
-            var result = _renamer.Rename(sourceFileName, _dateTime, @"X:\TestData\Photos", namePattern);
-            result.Should().BeEquivalentTo(expectedFileName);
+            var root = Path.Combine(Path.GetTempPath(), "PhotoSorterTests");
+            var source = Path.Combine(root, sourceFileName.Substring(3).Replace('\\', Path.DirectorySeparatorChar));
+            var destination = Path.Combine(root, "TestData", "Photos");
+            var expected = Path.Combine(root, expectedFileName.Substring(3).Replace('\\', Path.DirectorySeparatorChar));
+            var result = _renamer.Rename(source, _dateTime, destination, namePattern);
+            result.Should().Be(expected);
         }
     }
 }
