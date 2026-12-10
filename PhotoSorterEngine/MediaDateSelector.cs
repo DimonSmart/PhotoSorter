@@ -22,9 +22,12 @@ public static class MediaDateSelector
         }
         else
         {
-            var exif = captures.FirstOrDefault(c => c.Source == MediaDateSource.Exif);
-            var xmp = captures.FirstOrDefault(c => c.Source == MediaDateSource.Xmp);
-            var iptc = captures.FirstOrDefault(c => c.Source == MediaDateSource.Iptc);
+            var exif = Preferred(MediaDateSource.Exif);
+            var xmp = Preferred(MediaDateSource.Xmp);
+            var iptc = Preferred(MediaDateSource.Iptc);
+            MediaDateCandidate? Preferred(MediaDateSource source) => captures.Where(c => c.Source == source)
+                .OrderBy(c => c.TimeZoneCertainty != TimeZoneCertainty.ExplicitOffset)
+                .ThenBy(c => !c.Time.HasValue).ThenBy(c => c.Id).FirstOrDefault();
             selected = exif ?? xmp ?? iptc;
             // Compare the IIM date/time predicted from XMP at IIM precision.
             // A changed digest alone is insufficient to establish a changed date

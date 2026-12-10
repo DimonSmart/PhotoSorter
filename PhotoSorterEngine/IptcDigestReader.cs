@@ -1,5 +1,8 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using System.IO.Compression;
+using System.Text;
+using System.Globalization;
 
 namespace PhotoSorterEngine;
 
@@ -80,6 +83,53 @@ public static class IptcDigestReader
                 else ReadResources(bytes);
             }
         }
+        else if (header.SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+        {
+            while (stream.Position <= stream.Length - 12)
+            {
+                stream.ReadExactly(header);
+                uint length = BinaryPrimitives.ReadUInt32BigEndian(header);
+                string type = Encoding.ASCII.GetString(header[4..]);
+                if (length > stream.Length - stream.Position - 4) throw new InvalidDataException("Invalid PNG chunk size.");
+                if (type == "IEND") break;
+                if (type is not ("tEXt" or "zTXt" or "iTXt") || length > 32 * 1024 * 1024)
+                {
+                    stream.Position += length + 4L;
+                    continue;
+                }
+                var chunk = new byte[(int)length];
+                stream.ReadExactly(chunk);
+                stream.Position += 4; // CRC
+                int zero = Array.IndexOf(chunk, (byte)0);
+                if (zero < 0 || Encoding.Latin1.GetString(chunk, 0, zero) != "Raw profile type iptc") continue;
+                var start = zero + 1;
+                bool compressed = type == "zTXt";
+                if (type == "zTXt")
+                {
+                    if (start >= chunk.Length || chunk[start++] != 0) continue;
+                }
+                else if (type == "iTXt")
+                {
+                    if (chunk.Length - start < 2) continue;
+                    compressed = chunk[start++] == 1;
+                    if (chunk[start++] != 0) continue;
+                    int lang = Array.IndexOf(chunk, (byte)0, start);
+                    if (lang < 0) continue;
+                    int translated = Array.IndexOf(chunk, (byte)0, lang + 1);
+                    if (translated < 0) continue;
+                    start = translated + 1;
+                }
+                var profile = compressed ? Inflate(chunk.AsSpan(start).ToArray()) : chunk.AsSpan(start).ToArray();
+                var parts = Encoding.ASCII.GetString(profile).Split('\n', 4);
+                if (parts.Length != 4 || !int.TryParse(parts[2].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int size) ||
+                    size < 0 || size > 16 * 1024 * 1024) continue;
+                var hex = string.Concat(parts[3].Where(c => !char.IsWhiteSpace(c)));
+                if (hex.Length != size * 2) continue;
+                var bytes = Convert.FromHexString(hex);
+                if (bytes.Length > 0 && bytes[0] == 0x1c) iim = bytes;
+                else ReadResources(bytes);
+            }
+        }
         return Compare(iim, digest);
 
         void ReadResources(ReadOnlySpan<byte> bytes)
@@ -100,5 +150,20 @@ public static class IptcDigestReader
                 p += (int)size + (int)(size & 1);
             }
         }
+    }
+
+    private static byte[] Inflate(byte[] input)
+    {
+        using var source = new MemoryStream(input);
+        using var zlib = new ZLibStream(source, CompressionMode.Decompress);
+        using var output = new MemoryStream();
+        var buffer = new byte[8192];
+        int read;
+        while ((read = zlib.Read(buffer)) > 0)
+        {
+            if (output.Length + read > 32 * 1024 * 1024) throw new InvalidDataException("PNG raw profile too large.");
+            output.Write(buffer, 0, read);
+        }
+        return output.ToArray();
     }
 }

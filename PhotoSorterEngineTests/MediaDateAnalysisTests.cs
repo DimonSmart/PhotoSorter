@@ -259,12 +259,33 @@ public class MediaDateAnalysisTests
         iptc.Set(IptcDirectory.TagTimeCreated, "030405");
         var candidates = new List<MediaDateCandidate>();
         FileCreationDatetimeExtractor.CollectDirectories([exif, iptc], candidates, new List<MediaDateDiagnostic>());
-        var e = Assert.Single(candidates.Where(c => c.Source == MediaDateSource.Exif));
-        var i = Assert.Single(candidates.Where(c => c.Source == MediaDateSource.Iptc));
+        var e = Assert.Single(candidates, c => c.Source == MediaDateSource.Exif);
+        var i = Assert.Single(candidates, c => c.Source == MediaDateSource.Iptc);
         Assert.Equal(new TimeOnly(3, 4, 5).Add(TimeSpan.FromTicks(1234567)), e.Time);
         Assert.Equal(TimeSpan.FromHours(3), e.UtcOffset);
         Assert.Null(i.UtcOffset);
         Assert.Equal(TimeZoneCertainty.Unknown, i.TimeZoneCertainty);
+    }
+
+    [Fact]
+    public void QuickTimeKeyedCreationDatePreservesOriginalTextAndOffset()
+    {
+        byte[] raw = Encoding.UTF8.GetBytes("2024-12-31T23:45:00.123+03:00");
+        var key = Atom("mdta", Encoding.UTF8.GetBytes("com.apple.quicktime.creationdate"));
+        var keys = Atom("keys", new byte[] { 0, 0, 0, 0, 0, 0, 0, 1 }.Concat(key).ToArray());
+        var data = Atom("data", new byte[] { 0, 0, 0, 1, 0, 0, 0, 0 }.Concat(raw).ToArray());
+        var ilst = Atom("ilst", Atom("\0\0\0\u0001", data));
+        var meta = Atom("meta", new byte[4].Concat(keys).Concat(ilst).ToArray());
+        using var stream = new MemoryStream(Atom("moov", meta));
+        var candidates = new List<MediaDateCandidate>();
+        var diagnostics = new List<MediaDateDiagnostic>();
+        QuickTimeDateReader.Read(stream, candidates, diagnostics);
+        var c = Assert.Single(candidates);
+        Assert.Empty(diagnostics);
+        Assert.Equal("2024-12-31T23:45:00.123+03:00", c.RawValue);
+        Assert.Equal(TimeSpan.FromHours(3), c.UtcOffset);
+        Assert.Equal(new DateOnly(2024, 12, 31), c.Date);
+        Assert.Equal(new TimeOnly(23, 45, 0, 123), c.Time);
     }
 
     [Fact]
@@ -278,6 +299,34 @@ public class MediaDateAnalysisTests
         using var modified = new MemoryStream(JpegWithIim(iim, digest));
         Assert.Equal(IptcChecksumState.Mismatch, IptcDigestReader.Read(modified, null));
         Assert.Equal(IptcChecksumState.Unavailable, IptcDigestReader.Compare(null, digest));
+    }
+
+    [Fact]
+    public void ActualJpegXmpIptcConflictUsesDigestAndKeepsCandidates()
+    {
+        byte[] iim = [0x1c, 2, 55, 0, 8, 50, 48, 50, 52, 48, 49, 48, 50];
+        var digest = MD5.HashData(iim);
+        var xmp = "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description rdf:about='' xmlns:photoshop='http://ns.adobe.com/photoshop/1.0/' photoshop:DateCreated='2023-01-02'/></rdf:RDF></x:xmpmeta>";
+        var app1 = "http://ns.adobe.com/xap/1.0/\0"u8.ToArray().Concat(Encoding.UTF8.GetBytes(xmp)).ToArray();
+        byte[] prefix = [0xff, 0xd8, 0xff, 0xe1, (byte)((app1.Length + 2) >> 8), (byte)(app1.Length + 2)];
+        var root = Directory.CreateTempSubdirectory("photosorter-iim-");
+        try
+        {
+            var path = Path.Combine(root.FullName, "conflict.jpg");
+            var extractor = new FileCreationDatetimeExtractor(new FileSystem());
+            void Write() => File.WriteAllBytes(path, prefix.Concat(app1).Concat(JpegWithIim(iim, digest).Skip(2)).ToArray());
+            Write();
+            var original = extractor.Extract(path, false);
+            Assert.Equal(MediaDateSource.Xmp, original.Selected!.Source);
+            Assert.Contains(original.Candidates, c => c.Source == MediaDateSource.Iptc && c.Date == new DateOnly(2024, 1, 2));
+            iim[12] = 51;
+            Write();
+            var changed = extractor.Extract(path, false);
+            Assert.Equal(MediaDateSource.Iptc, changed.Selected!.Source);
+            Assert.Equal(new DateOnly(2024, 1, 3), changed.OrganizationDate);
+            Assert.Contains(changed.Diagnostics, d => d.Code == MediaDateDiagnosticCode.IptcChecksumMismatch);
+        }
+        finally { root.Delete(true); }
     }
 
     [Fact]
