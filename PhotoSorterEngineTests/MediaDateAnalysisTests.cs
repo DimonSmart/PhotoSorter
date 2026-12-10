@@ -378,28 +378,46 @@ public class MediaDateAnalysisTests
     [InlineData(false)]
     public void TiffSelectionUsesSameIimBlockAsDigest(bool primaryFirst)
     {
-        var ifd = new ExifIfd0Directory();
-        var photoshop = new MetadataExtractor.Formats.Photoshop.PhotoshopDirectory { Parent = ifd };
-        var primary = new IptcDirectory { Parent = ifd };
-        primary.Set(IptcDirectory.TagDateCreated, "20240104");
-        var duplicate = new IptcDirectory { Parent = photoshop };
-        duplicate.Set(IptcDirectory.TagDateCreated, "20240103");
-        duplicate.Set(IptcDirectory.TagTimeCreated, "120000+0300");
-        var exif = new ExifSubIfdDirectory { Parent = ifd };
-        exif.Set(0x9003, "2024:01:02 12:00:00");
-        MetadataExtractor.Directory[] directories = primaryFirst
-            ? [ifd, photoshop, primary, duplicate, exif]
-            : [ifd, photoshop, duplicate, primary, exif];
+        byte[] primary = [0x1c, 2, 55, 0, 8, 50, 48, 50, 52, 48, 49, 48, 52];
+        byte[] duplicate = [0x1c, 2, 55, 0, 8, 50, 48, 50, 52, 48, 49, 48, 51];
+        byte[] oldPrimary = (byte[])primary.Clone();
+        oldPrimary[12] = 50;
+        var resources = Resource(1028, duplicate).Concat(Resource(1061, MD5.HashData(oldPrimary))).ToArray();
+        const int payloadStart = 8 + 2 + 2 * 12 + 4;
+        var tiff = new byte[payloadStart + primary.Length + resources.Length];
+        "II"u8.CopyTo(tiff);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(2), 42);
+        BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(4), 8);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(8), 2);
+        WriteEntry(primaryFirst ? 10 : 22, 33723, primary.Length, payloadStart);
+        WriteEntry(primaryFirst ? 22 : 10, 34377, resources.Length, payloadStart + primary.Length);
+        primary.CopyTo(tiff, payloadStart);
+        resources.CopyTo(tiff, payloadStart + primary.Length);
+
+        using var stream = new MemoryStream(tiff);
+        var directories = MetadataExtractor.ImageMetadataReader.ReadMetadata(stream, "test.tiff");
         var candidates = new List<MediaDateCandidate>();
         var diagnostics = new List<MediaDateDiagnostic>();
         FileCreationDatetimeExtractor.CollectDirectories(directories, candidates, diagnostics);
-        var analysis = MediaDateSelector.Select(candidates, false, false, IptcChecksumState.Mismatch, diagnostics);
+        candidates.Add(MediaDateParser.Parse(MediaDateSource.Exif, "DateTimeOriginal",
+            "2024:01:02 12:00:00", MediaDateKind.OriginalCapture));
+        var checksum = IptcDigestReader.Read(stream, null);
+        Assert.Equal(IptcChecksumState.Mismatch, checksum);
+        var analysis = MediaDateSelector.Select(candidates, false, false, checksum, diagnostics);
         Assert.Equal(new DateOnly(2024, 1, 4), analysis.OrganizationDate);
         Assert.Equal(3, analysis.Candidates.Count);
         Assert.Contains(analysis.Candidates, c => c.IsSecondaryRepresentation &&
             c.Date == new DateOnly(2024, 1, 3) && c.SelectionStatus == DateSelectionStatus.Excluded &&
             c.ReasonCode == DateSelectionReason.SecondaryMetadataRepresentation);
         Assert.Contains(analysis.Diagnostics, d => d.Code == MediaDateDiagnosticCode.ConflictingCaptureDates);
+
+        void WriteEntry(int position, ushort tag, int length, int offset)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(position), tag);
+            BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(position + 2), 7);
+            BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(position + 4), (uint)length);
+            BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(position + 8), (uint)offset);
+        }
     }
 
     [Theory]
