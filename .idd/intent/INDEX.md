@@ -32,3 +32,4 @@ opened.
 | IDD-0002 | Spec | Preview and execution | Optional preview, conflicts and plan consistency |
 | IDD-0003 | ADR | User interface | Uno Platform and replacement of prior interfaces |
 | IDD-0004 | ADR | Media metadata | Capture-date reconciliation and timezone interpretation |
+| IDD-0005 | Spec | User interface | Preview Workbench layout and Uno UI behavior |
