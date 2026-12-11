@@ -60,6 +60,9 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     private FolderNode? folder;
     private FileRow? selected;
     private FileRow[] rows = [];
+    private CancellationTokenSource? refreshCancellation;
+    private Task fileRefresh = Task.CompletedTask;
+    public Task WaitForFileRefreshAsync() => fileRefresh;
     private IReadOnlyList<FileRow> files = [];
     private IReadOnlyList<FolderNode> folders = [];
     private string search = "";
@@ -170,7 +173,14 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         using var reporter = CreateReporter(cts);
         try
         {
-            var result = await Task.Run(() => plan(options, reporter, cts.Token), cts.Token);
+            var (result, projectedRows, projectedFolders) = await Task.Run(() =>
+            {
+                var result = plan(options, reporter, cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
+                var projectedRows = result.Items.Select(i => new FileRow(i)).ToArray();
+                var projectedFolders = BuildFolders(result, projectedRows);
+                return (result, projectedRows, projectedFolders);
+            }, cts.Token);
             cts.Token.ThrowIfCancellationRequested();
             if (snapshotRevision != revision || !result.IsCurrent(settings.ToOptions()))
                 State = WorkbenchState.Stale;
@@ -178,13 +188,16 @@ public sealed partial class WorkbenchViewModel : ObservableObject
             {
                 CurrentPlan = result;
                 State = !settings.Preview ? WorkbenchState.PreviewDisabled : result.Items.IsEmpty ? WorkbenchState.Empty : WorkbenchState.Ready;
-                rows = result.Items.Select(i => new FileRow(i)).ToArray();
-                folders = BuildFolders(result, rows);
+                rows = projectedRows;
+                folders = projectedFolders;
                 OnPropertyChanged(nameof(Folders));
                 Folder = folders[0];
+                await WaitForFileRefreshAsync();
+                cts.Token.ThrowIfCancellationRequested();
+                if (snapshotRevision != revision) { ClearPlan(); State = WorkbenchState.Stale; }
             }
         }
-        catch (OperationCanceledException) { State = WorkbenchState.Cancelled; }
+        catch (OperationCanceledException) { ClearPlan(); State = WorkbenchState.Cancelled; }
         catch (Exception ex) { State = WorkbenchState.Failed; Message = ex.Message; }
         finally { FinishOperation(); }
     }
@@ -218,7 +231,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
 
     public string Summary => LastResult is { } result ? ResultSummary(result) : CurrentPlan is not { } p ? "No current plan" :
         $"Discovered {p.Items.Length}    Copy {Count(ImportAction.Copy)}    Move {Count(ImportAction.Move)}    In place {Count(ImportAction.AlreadyInPlace)}    Duplicate removal {Count(ImportAction.RemoveDuplicateSource)}    Skipped {Count(ImportAction.Skip) + Count(ImportAction.SkipIdentical)}    Errors {Count(ImportAction.Error)}\n" +
-        $"Files with warnings {rows.Count(i => i.HasWarning)} · Files with errors {rows.Count(i => i.HasError)} · Diagnostics: {p.Diagnostics.Count(d => !d.IsError)} warnings / {p.Diagnostics.Count(d => d.IsError)} errors" +
+        $"Files with warnings {(folders.FirstOrDefault()?.Warnings ?? 0)} · Files with errors {(folders.FirstOrDefault()?.Errors ?? 0)} · Diagnostics: {p.Diagnostics.Count(d => !d.IsError)} warnings / {p.Diagnostics.Count(d => d.IsError)} errors" +
         string.Concat(p.Diagnostics.Where(d => d.ItemId == null).Select(d => "\n" + d.Message));
     private int Count(ImportAction action) => CurrentPlan?.Statistics.GetValueOrDefault(action) ?? 0;
 
@@ -331,13 +344,61 @@ public sealed partial class WorkbenchViewModel : ObservableObject
 
     private void RefreshFiles()
     {
-        var matching = rows.Where(r => (IsShowingResults ? (folder?.ResultStatus is not { } status || r.Result?.Status == status) && (folder?.ResultWarnings != true || r.HasWarning) : (folder?.Path switch
+        refreshCancellation?.Cancel();
+        var cts = new CancellationTokenSource();
+        refreshCancellation = cts;
+        var snapshot = rows;
+        var selectedFolder = folder;
+        var planSnapshot = CurrentPlan;
+        var query = search;
+        var selectedFilter = filter;
+        var selectedSort = sort;
+        var reverse = descending;
+        var results = IsShowingResults;
+        fileRefresh = RefreshFilesAsync();
+
+        async Task RefreshFilesAsync()
+        {
+            try
+            {
+                FileRow[] Compute() => QueryFiles(snapshot, selectedFolder, planSnapshot, query,
+                    selectedFilter, selectedSort, reverse, results, cts.Token);
+                FileRow[] updated;
+                if (snapshot.Length >= 1000)
+                {
+                    await Task.Delay(80, cts.Token);
+                    updated = await Task.Run(Compute, cts.Token);
+                }
+                else updated = Compute();
+                if (!ReferenceEquals(refreshCancellation, cts) || cts.IsCancellationRequested) return;
+                files = updated;
+                if (selected != null && !files.Any(r => ReferenceEquals(r, selected))) Selected = null;
+                OnPropertyChanged(nameof(Files)); OnPropertyChanged(nameof(FileCount)); OnPropertyChanged(nameof(PreviewMessage));
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (ReferenceEquals(refreshCancellation, cts)) Message = "File list: " + ex.Message; }
+            finally
+            {
+                if (ReferenceEquals(refreshCancellation, cts)) refreshCancellation = null;
+                cts.Dispose();
+            }
+        }
+    }
+
+    private static FileRow[] QueryFiles(FileRow[] rows, FolderNode? folder, ImportPlan? planSnapshot, string search,
+        PreviewFilter filter, PreviewSort sort, bool descending, bool showingResults, CancellationToken token)
+    {
+        var matching = rows.Where(r =>
+        {
+            token.ThrowIfCancellationRequested();
+            return (showingResults ? (folder?.ResultStatus is not { } status || r.Result?.Status == status) && (folder?.ResultWarnings != true || r.HasWarning) : (folder?.Path switch
         {
             null => true,
             "" => r.Item.Destination == null,
-            _ => CurrentPlan?.DestinationFolderKeys.TryGetValue(r.Item.Id, out var key) == true &&
+            _ => planSnapshot?.DestinationFolderKeys.TryGetValue(r.Item.Id, out var key) == true &&
                 (key == folder.Key || (folder.Key is { Length: > 0 } prefix && key.StartsWith(prefix + "/", StringComparison.Ordinal)))
-        })) && r.Name.Contains(search, StringComparison.OrdinalIgnoreCase) && (IsShowingResults || MatchesFilter(r)));
+        })) && r.Name.Contains(search, StringComparison.OrdinalIgnoreCase) && (showingResults || MatchesFilter(r, filter));
+        });
         IOrderedEnumerable<FileRow> Order<T>(Func<FileRow, T> key, IComparer<T>? comparer = null) =>
             descending ? matching.OrderByDescending(key, comparer) : matching.OrderBy(key, comparer);
         var ordered = sort switch
@@ -350,12 +411,12 @@ public sealed partial class WorkbenchViewModel : ObservableObject
             PreviewSort.Size => Order(r => r.Item.Size),
             _ => Order(r => r.Name, StringComparer.OrdinalIgnoreCase)
         };
-        files = ordered.ThenBy(r => r.Item.Id).ToArray();
-        if (selected != null && !files.Any(r => ReferenceEquals(r, selected))) Selected = null;
-        OnPropertyChanged(nameof(Files)); OnPropertyChanged(nameof(FileCount)); OnPropertyChanged(nameof(PreviewMessage));
+        var result = ordered.ThenBy(r => r.Item.Id).ToArray();
+        token.ThrowIfCancellationRequested();
+        return result;
     }
 
-    private bool MatchesFilter(FileRow row) => filter switch
+    private static bool MatchesFilter(FileRow row, PreviewFilter filter) => filter switch
     {
         PreviewFilter.ToCopy => row.Item.Action == ImportAction.Copy,
         PreviewFilter.ToMove => row.Item.Action == ImportAction.Move,
