@@ -18,6 +18,9 @@ public sealed class ImportExecutor(IFileSystem fs, IFileIdentityProvider? identi
         int successful = 0, skipped = 0, warnings = 0, errors = 0;
         foreach (var item in plan.Items)
         {
+            if (!token.IsCancellationRequested)
+                progress?.Report(new(ImportPhase.Execution, plan.Items.Length, plan.Items.Length, results.Count,
+                    successful, skipped, warnings, errors, item.Source));
             var result = token.IsCancellationRequested
                 ? Result(item, ImportStatus.Cancelled)
                 : ExecuteItem(plan, item, byId, token);

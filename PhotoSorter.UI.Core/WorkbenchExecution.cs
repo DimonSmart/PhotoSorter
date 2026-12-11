@@ -14,8 +14,19 @@ public sealed partial class WorkbenchViewModel
     public bool IsImporting => importing;
     public bool CanEditConfiguration => !IsImporting;
     public bool CanCancel => IsAnalyzing && State != WorkbenchState.Cancelling;
-    public bool CanExecute => !IsAnalyzing && Validation == "" &&
-        (!Settings.Preview || State == WorkbenchState.Ready && CurrentPlan is { Items.IsEmpty: false } p && p.IsCurrent(Settings.ToOptions()));
+    public bool CanExecute
+    {
+        get
+        {
+            if (IsAnalyzing) return false;
+            try
+            {
+                var options = Settings.ToOptions();
+                return !Settings.Preview || State == WorkbenchState.Ready && CurrentPlan is { Items.IsEmpty: false } p && p.IsCurrent(options);
+            }
+            catch (Exception) { return false; }
+        }
+    }
     public CommunityToolkit.Mvvm.Input.IAsyncRelayCommand ExecuteCommand { get; }
     public CommunityToolkit.Mvvm.Input.IRelayCommand NextImportCommand { get; }
     public Task WaitForIdleAsync() => operationFinished?.Task ?? Task.CompletedTask;
@@ -99,7 +110,7 @@ public sealed partial class WorkbenchViewModel
     {
         var ui = new Progress<ImportProgress>(p =>
         {
-            if (ReferenceEquals(active, cts)) { Progress = p; OnPropertyChanged(nameof(Status)); }
+            if (ReferenceEquals(active, cts) && (State != WorkbenchState.Executing || p.Phase == ImportPhase.Execution)) { Progress = p; OnPropertyChanged(nameof(Status)); }
         });
         return new ThrottledProgress(ui);
     }
@@ -112,7 +123,7 @@ public sealed partial class WorkbenchViewModel
         public void Report(ImportProgress p)
         {
             var now = clock.ElapsedMilliseconds;
-            if (phase == p.Phase && now - last < 100 && p.Processed != p.Total) return;
+            if (phase == p.Phase && now - last < 100 && !(p.Total.HasValue && p.Processed == p.Total.Value)) return;
             phase = p.Phase;
             last = now;
             target.Report(p);
