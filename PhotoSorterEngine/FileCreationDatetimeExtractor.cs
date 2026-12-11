@@ -29,6 +29,7 @@ public class FileCreationDatetimeExtractor : IFileCreationDatetimeExtractor
         var candidates = new List<MediaDateCandidate>();
         var diagnostics = new List<MediaDateDiagnostic>();
         var checksum = IptcChecksumState.Absent;
+        IReadOnlyList<MediaProperty> properties = [];
         var extension = Path.GetExtension(fileName);
         // INSP is a still-image container; INSV is a video container.
         bool video = MediaTypeExtensions.IsVideo(extension) &&
@@ -47,6 +48,7 @@ public class FileCreationDatetimeExtractor : IFileCreationDatetimeExtractor
             try { directories = ImageMetadataReader.ReadMetadata(stream, fileName); }
             catch (Exception ex) { diagnostics.Add(new(MediaDateDiagnosticCode.MetadataReadFailed, ex.Message)); }
             CollectDirectories(directories, candidates, diagnostics);
+            properties = CollectProperties(directories);
             if (directories.OfType<IptcDirectory>().Any())
             {
                 var digest = directories.OfType<PhotoshopDirectory>()
@@ -86,7 +88,7 @@ public class FileCreationDatetimeExtractor : IFileCreationDatetimeExtractor
         {
             diagnostics.Add(new(MediaDateDiagnosticCode.FileReadFailed, ex.Message));
         }
-        return MediaDateSelector.Select(candidates, video, useFileCreationDateIfNoExif, checksum, diagnostics);
+        return MediaDateSelector.Select(candidates, video, useFileCreationDateIfNoExif, checksum, diagnostics) with { Properties = properties };
 
         void AddFileDate(string tag, MediaDateKind kind, Func<DateTime> read)
         {
@@ -98,6 +100,31 @@ public class FileCreationDatetimeExtractor : IFileCreationDatetimeExtractor
             }
             catch (Exception ex) { diagnostics.Add(new(MediaDateDiagnosticCode.FileReadFailed, $"{tag}: {ex.Message}")); }
         }
+    }
+
+    private static IReadOnlyList<MediaProperty> CollectProperties(IReadOnlyList<MetadataExtractor.Directory> directories)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Image Width", "Image Height", "Exif Image Width", "Exif Image Height",
+            "Make", "Model", "Lens Model", "Lens Make", "Lens Specification", "Lens",
+            "Exposure Time", "F-Number", "ISO Speed Ratings", "ISO Speed", "Photographic Sensitivity",
+            "Focal Length", "Focal Length 35", "Exposure Program", "Flash", "Orientation", "White Balance"
+        };
+        var result = new List<MediaProperty>();
+        foreach (var directory in directories)
+        {
+            foreach (var tag in directory.Tags)
+            {
+                try
+                {
+                    if (names.Contains(tag.Name) && tag.Description is { Length: > 0 } value)
+                        result.Add(new(tag.Name, value));
+                }
+                catch (Exception) { /* Optional display metadata must not change date selection. */ }
+            }
+        }
+        return result.Distinct().ToArray();
     }
 
     private static string? ReadFfmpeg(string fileName)

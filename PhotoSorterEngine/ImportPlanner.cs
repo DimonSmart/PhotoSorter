@@ -43,7 +43,7 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
                 item = item with { SourceSnapshot = io.Snapshot(path) };
                 var a = dates.Extract(path, options.UseFileCreationDateIfNoExif);
                 token.ThrowIfCancellationRequested();
-                a = a with { Candidates = a.Candidates.ToImmutableArray(), Diagnostics = a.Diagnostics.ToImmutableArray() };
+                a = a with { Candidates = a.Candidates.ToImmutableArray(), Diagnostics = a.Diagnostics.ToImmutableArray(), Properties = a.Properties.ToImmutableArray() };
                 item = item with { DateAnalysis = a, Diagnostics = a.Diagnostics.Select(d =>
                     new ImportDiagnostic(ImportPhase.Metadata, ImportDiagnosticCode.Metadata, d.Message, id, path, IsError: false)).ToImmutableArray() };
                 if (a.Diagnostics.Any(d => d.Code == MediaDateDiagnosticCode.FileReadFailed))
