@@ -33,7 +33,8 @@ try {
     $native = Join-Path $root "PhotoSorterEngine/FFmpeg/$Rid/distribution-source.txt"
     if (!(Test-Path $native)) { throw "Missing pinned native distribution for $Rid" }
     $versionArgs = @("-p:Version=$Version", "-p:ApplicationDisplayVersion=$($Version.Split('-')[0])", '-p:PublishTrimmed=false')
-    $guiArgs = @('publish','PhotoSorter.UI.Uno/PhotoSorter.UI.Uno.csproj','-c','Release','-f','net10.0-desktop','-r',$Rid,'--self-contained','true') + $versionArgs
+    $buildNumber = if ($env:GITHUB_RUN_NUMBER -match '^[1-9][0-9]*$') { $env:GITHUB_RUN_NUMBER } else { '1' }
+    $guiArgs = @('publish','PhotoSorter.UI.Uno/PhotoSorter.UI.Uno.csproj','-c','Release','-f','net10.0-desktop','-r',$Rid,'--self-contained','true') + $versionArgs + @("-p:ApplicationVersion=$buildNumber")
     if ($IsMacOS) {
         Checked dotnet ($guiArgs + @('-p:PackageFormat=app'))
         $bundle = Get-ChildItem "PhotoSorter.UI.Uno/bin/Release/net10.0-desktop/$Rid/publish" -Directory -Filter '*.app' | Select-Object -First 1
