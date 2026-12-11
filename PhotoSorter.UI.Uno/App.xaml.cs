@@ -34,15 +34,20 @@ public partial class App : Application
         var vm = services.GetRequiredService<WorkbenchViewModel>();
         var page = new WorkbenchPage(vm, services.GetRequiredService<IFolderSelection>());
         window = new Window { Title = "PhotoSorter — Preview Workbench", Content = page };
+        page.Loaded += RestoreWindowSize;
         window.Activate();
-        try
+        void RestoreWindowSize(object sender, RoutedEventArgs eventArgs)
         {
-            var display = DisplayInformation.GetForCurrentView();
-            var size = vm.Settings.WindowSizeForDisplay(display.ScreenWidthInRawPixels, display.ScreenHeightInRawPixels);
-            window.AppWindow.Resize(new SizeInt32(size.Width, size.Height));
+            page.Loaded -= RestoreWindowSize;
+            try
+            {
+                var display = DisplayInformation.GetForCurrentView();
+                var size = vm.Settings.WindowSizeForDisplay(display.ScreenWidthInRawPixels, display.ScreenHeightInRawPixels);
+                window.AppWindow.Resize(new SizeInt32(size.Width, size.Height));
+            }
+            catch (NotSupportedException) { }
+            catch (NotImplementedException) { }
         }
-        catch (NotSupportedException) { }
-        catch (NotImplementedException) { }
         window.Closed += (_, _) =>
         {
             vm.Cancel();
