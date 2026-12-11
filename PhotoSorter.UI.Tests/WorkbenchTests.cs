@@ -14,7 +14,7 @@ public sealed class WorkbenchTests : IDisposable
     private string Config => Path.Combine(root, "settings.json");
     private SettingsStore Store => new(Config);
     private WorkbenchSettings Settings => new() { Source = Source, Destination = Destination, Culture = "en-US" };
-    private ImportPlanner Planner => new(new FileSystem(), new FileCreationDatetimeExtractor(), new Renamer());
+    private ImportPlanner Planner => new(new FileSystem(), new FileCreationDatetimeExtractor(new FileSystem()), new Renamer());
 
     public WorkbenchTests()
     {

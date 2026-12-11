@@ -16,6 +16,7 @@ public sealed class FolderNode(string label, string? path, int count = 0)
     public int Count { get; set; } = count;
     public List<FolderNode> Children { get; } = [];
     public string Caption => $"{Label} ({Count})";
+    public override string ToString() => Caption;
 }
 
 public sealed record FileRow(ImportItem Item)
@@ -71,7 +72,7 @@ public sealed class WorkbenchViewModel : ObservableObject
         {
             try { return renamer.Rename("IMG_4821.JPG", new DateTime(2024, 4, 14),
                 string.IsNullOrWhiteSpace(settings.Destination) ? "Photos" : settings.Destination,
-                settings.Pattern.Replace("%Comment%", "", StringComparison.OrdinalIgnoreCase),
+                string.Join(Path.DirectorySeparatorChar, settings.Pattern.Replace("%Comment%", "", StringComparison.OrdinalIgnoreCase).Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries)),
                 CultureInfo.GetCultureInfo(settings.Culture)); }
             catch (Exception ex) { return ex.Message; }
         }

@@ -21,7 +21,7 @@ public sealed partial class WorkbenchPage : Page
         DataContext = vm;
         ModeBox.ItemsSource = Enum.GetValues<ImportMode>();
         MediaBox.ItemsSource = Enum.GetValues<MediaType>();
-        PresetBox.ItemsSource = new[] { "%YYYY%/%MM%", "%YYYY%/%MMM%", "%YYYY%/%MM%/%dd%", "%YYYY%/%MM% %Comment%" };
+        PresetBox.ItemsSource = new[] { "%YYYY%/%MM%", "%YYYY%/%MMM%", "%YYYY%/%MM%/%dd%", "%YYYY%/%MM%%Comment%" };
         var s = vm.Settings;
         SourceBox.Text = s.Source; DestinationBox.Text = s.Destination; PatternBox.Text = s.Pattern;
         ModeBox.SelectedItem = s.Mode; MediaBox.SelectedItem = s.Media;
@@ -97,7 +97,7 @@ public sealed partial class WorkbenchPage : Page
 
     private static TreeViewNode BuildNode(FolderNode node, bool expanded)
     {
-        var result = new TreeViewNode { Content = node.Caption, IsExpanded = expanded };
+        var result = new TreeViewNode { Content = node, IsExpanded = expanded };
         nodes.Add(result, node);
         foreach (var child in node.Children) result.Children.Add(BuildNode(child, false));
         return result;
@@ -106,8 +106,8 @@ public sealed partial class WorkbenchPage : Page
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TreeViewNode, FolderNode> nodes = new();
     private void FolderInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
     {
-        if (args.InvokedItem is TreeViewNode treeNode && nodes.TryGetValue(treeNode, out var node))
-            vm.Folder = node;
+        if (args.InvokedItem is FolderNode folder) vm.Folder = folder;
+        else if (args.InvokedItem is TreeViewNode treeNode && nodes.TryGetValue(treeNode, out var node)) vm.Folder = node;
     }
     private void FileSelected(object sender, SelectionChangedEventArgs e) => vm.Selected = FileList.SelectedItem as FileRow;
 
