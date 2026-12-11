@@ -91,6 +91,24 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/uno-smoke.ps1 -CheckPicker
+      - name: Uno file-list virtualization smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/uno-smoke.ps1 -CheckVirtualization
+      - name: Uno system themes smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          $original = (Get-ItemProperty -Path $key -Name AppsUseLightTheme).AppsUseLightTheme
+          try {
+            foreach ($theme in @(@{ Value = 0; Name = 'Dark' }, @{ Value = 1; Name = 'Light' })) {
+              Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value $theme.Value
+              ./scripts/uno-smoke.ps1 -ExpectedTheme $theme.Name
+            }
+          } finally {
+            Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value $original
+          }
       - name: Uno window smoke test (macOS)
         if: runner.os == 'macOS'
         shell: pwsh

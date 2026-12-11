@@ -1,5 +1,6 @@
-param([Parameter(Mandatory=$true)][int]$AppId, [Parameter(Mandatory=$true)][string]$Selection)
+param([Parameter(Mandatory=$true)][int]$AppId, [string]$Selection, [switch]$Cancel)
 $ErrorActionPreference = 'Stop'
+if (!$Cancel -and [string]::IsNullOrWhiteSpace($Selection)) { throw 'Selection is required unless cancelling.' }
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type @'
@@ -39,15 +40,18 @@ for ($i=0; $i -lt 80 -and !$button; $i++) {
         $dialog = $candidate
         $elements = $dialog.FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition)
         $edit = $elements | Where-Object { $_.Current.ClassName -eq 'Edit' -and $_.Current.AutomationId -in @('1148', '1152') } | Select-Object -First 1
-        $button = $elements | Where-Object { $_.Current.ClassName -eq 'Button' -and $_.Current.AutomationId -eq '1' } | Select-Object -First 1
-        if (!$edit) { $button = $null }
+        $buttonId = if ($Cancel) { '2' } else { '1' }
+        $button = $elements | Where-Object { $_.Current.ClassName -eq 'Button' -and $_.Current.AutomationId -eq $buttonId } | Select-Object -First 1
+        if (!$Cancel -and !$edit) { $button = $null }
     }
     if (!$button) { Start-Sleep -Milliseconds 250 }
 }
-if (!$dialog -or !$edit -or !$button) { throw "Native folder dialog controls not available in this Windows desktop session" }
-$editHandle = [IntPtr]$edit.Current.NativeWindowHandle
-if (![NativePickerWindow]::SetWindowText($editHandle, '')) { throw "Could not clear native folder field" }
-foreach ($character in $Selection.ToCharArray()) {
-    if (![NativePickerWindow]::PostMessage($editHandle, 0x0102, [IntPtr][int]$character, [IntPtr]::Zero)) { throw "Could not type native folder path" }
+if (!$dialog -or !$button -or (!$Cancel -and !$edit)) { throw "Native folder dialog controls not available in this Windows desktop session" }
+if (!$Cancel) {
+    $editHandle = [IntPtr]$edit.Current.NativeWindowHandle
+    if (![NativePickerWindow]::SetWindowText($editHandle, '')) { throw "Could not clear native folder field" }
+    foreach ($character in $Selection.ToCharArray()) {
+        if (![NativePickerWindow]::PostMessage($editHandle, 0x0102, [IntPtr][int]$character, [IntPtr]::Zero)) { throw "Could not type native folder path" }
+    }
 }
 if (![NativePickerWindow]::PostMessage([IntPtr]$button.Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) { throw "Could not invoke native folder selection" }

@@ -45,9 +45,23 @@ public sealed partial class WorkbenchPage : Page
         DispatcherQueue.TryEnqueue(async () =>
         {
             File.WriteAllText(marker, Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+            var themeMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_THEME_MARKER");
+            if (!string.IsNullOrEmpty(themeMarker)) File.WriteAllText(themeMarker, ActualTheme.ToString());
+            var virtualizationMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_VIRTUALIZATION_MARKER");
+            if (!string.IsNullOrEmpty(virtualizationMarker))
+            {
+                await vm.AnalyzeAsync();
+                await Task.Delay(3000);
+                var realized = Enumerable.Range(0, FileList.Items.Count).Count(i => FileList.ContainerFromIndex(i) != null);
+                File.WriteAllText(virtualizationMarker, $"{FileList.Items.Count} {realized} {vm.State}");
+            }
             var pickerMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_PICKER_MARKER");
             if (!string.IsNullOrEmpty(pickerMarker))
             {
+                await Browse(SourceBox);
+                File.WriteAllText(pickerMarker + ".source", string.IsNullOrEmpty(PickerError.Text) ? SourceBox.Text : "ERROR: " + PickerError.Text);
+                await Browse(DestinationBox);
+                File.WriteAllText(pickerMarker + ".destination", string.IsNullOrEmpty(PickerError.Text) ? DestinationBox.Text : "ERROR: " + PickerError.Text);
                 await Browse(SourceBox);
                 File.WriteAllText(pickerMarker, string.IsNullOrEmpty(PickerError.Text) ? SourceBox.Text : "ERROR: " + PickerError.Text);
             }
@@ -136,6 +150,11 @@ public sealed partial class WorkbenchPage : Page
         if (!initialized) return;
         ConfigurationPanel.MinWidth = Math.Max(620, e.NewSize.Width - 24);
         Workspace.Width = Math.Max(760, e.NewSize.Width - 24);
+    }
+
+    private void WorkspaceSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        Workspace.Height = e.NewSize.Height;
     }
 
     private void ApplyWidths()

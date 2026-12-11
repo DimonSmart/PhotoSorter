@@ -1,14 +1,25 @@
-param([switch]$CheckPicker)
+param([switch]$CheckPicker, [switch]$CheckVirtualization, [ValidateSet('Light', 'Dark')][string]$ExpectedTheme)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ("photosorter-smoke-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $root | Out-Null
 $marker = Join-Path $root "loaded.txt"
 $pickerMarker = Join-Path $root "picker.txt"
 $selection = Join-Path $root "selected"
+$virtualizationMarker = Join-Path $root "virtualization.txt"
+$themeMarker = Join-Path $root "theme.txt"
 New-Item -ItemType Directory -Path $selection | Out-Null
 $env:PHOTOSORTER_SMOKE_MARKER = $marker
 $env:PHOTOSORTER_SMOKE_SETTINGS_PATH = Join-Path $root "settings.json"
 if ($CheckPicker) { $env:PHOTOSORTER_SMOKE_PICKER_MARKER = $pickerMarker }
+if ($ExpectedTheme) { $env:PHOTOSORTER_SMOKE_THEME_MARKER = $themeMarker }
+if ($CheckVirtualization) {
+    $source = Join-Path $root 'media'
+    New-Item -ItemType Directory -Path $source | Out-Null
+    $fixture = 'PhotoSorterEngineTests/TestData/Canon/Canon_40D.jpg'
+    1..500 | ForEach-Object { Copy-Item $fixture (Join-Path $source "$_.jpg") }
+    @{ Source = $source; Destination = $selection } | ConvertTo-Json | Set-Content -Encoding utf8 $env:PHOTOSORTER_SMOKE_SETTINGS_PATH
+    $env:PHOTOSORTER_SMOKE_VIRTUALIZATION_MARKER = $virtualizationMarker
+}
 $project = "PhotoSorter.UI.Uno/PhotoSorter.UI.Uno.csproj"
 $arguments = @("run", "--project", $project, "-f", "net10.0-desktop", "-c", "Release", "--no-build", "--no-restore")
 $process = Start-Process dotnet -ArgumentList $arguments -PassThru
@@ -26,6 +37,18 @@ try {
     $appId = [int](Wait-Marker $marker 60)
     if (!(Get-Process -Id $appId -ErrorAction SilentlyContinue)) { throw "Uno process stopped after loading" }
     Write-Host "Workbench loaded; app PID $appId"
+    if ($ExpectedTheme) {
+        $actualTheme = (Wait-Marker $themeMarker 30).Trim()
+        if ($actualTheme -ne $ExpectedTheme) { throw "Expected system theme $ExpectedTheme, got $actualTheme" }
+        Write-Host "Workbench uses the $actualTheme system theme."
+    }
+    if ($CheckVirtualization) {
+        $result = (Wait-Marker $virtualizationMarker 120).Trim() -split ' '
+        if ($result.Count -ne 3 -or $result[0] -ne '500' -or [int]$result[1] -lt 1 -or [int]$result[1] -ge 100 -or $result[2] -ne 'Ready') {
+            throw "File list did not virtualize 500 planned items: $result"
+        }
+        Write-Host "File list virtualized 500 items with $($result[1]) realized containers."
+    }
     if ($IsLinux) {
         $window = $null
         for ($i=0; $i -lt 20 -and !$window; $i++) {
@@ -54,18 +77,33 @@ try {
         if (!$rendered) { throw "X11 window did not render visible interface content" }
         Write-Host "Rendered X11 window captured ($colors colors)."
     }
+    if ($IsMacOS) {
+        New-Item -ItemType Directory -Force TestResults | Out-Null
+        & swift scripts/uno-window-smoke.macos.swift $appId TestResults/uno-window-macos.png
+        if ($LASTEXITCODE) { throw "macOS window rendering check failed ($LASTEXITCODE)" }
+    }
     if ($CheckPicker) {
         if (!$IsWindows) { throw "Picker automation requires Windows" }
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/uno-picker-smoke.windows.ps1 -AppId $appId -Selection $selection
         if ($LASTEXITCODE) { throw "Windows native folder dialog automation failed ($LASTEXITCODE)" }
+        $source = Wait-Marker "$pickerMarker.source" 30
+        if ($source -ne $selection) { throw "Source picker returned '$source', expected '$selection'" }
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/uno-picker-smoke.windows.ps1 -AppId $appId -Selection $selection
+        if ($LASTEXITCODE) { throw "Windows destination picker automation failed ($LASTEXITCODE)" }
+        $destination = Wait-Marker "$pickerMarker.destination" 30
+        if ($destination -ne $selection) { throw "Destination picker returned '$destination', expected '$selection'" }
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/uno-picker-smoke.windows.ps1 -AppId $appId -Cancel
+        if ($LASTEXITCODE) { throw "Windows picker cancellation automation failed ($LASTEXITCODE)" }
         $selected = Wait-Marker $pickerMarker 30
-        if ($selected -ne $selection) { throw "Folder picker returned '$selected', expected '$selection'" }
-        Write-Host "Native folder picker returned expected directory."
+        if ($selected -ne $selection) { throw "Cancelling picker changed source to '$selected', expected '$selection'" }
+        $settings = Get-Content -Raw $env:PHOTOSORTER_SMOKE_SETTINGS_PATH | ConvertFrom-Json
+        if ($settings.Source -ne $selection -or $settings.Destination -ne $selection) { throw "Selected folders were not applied to workbench settings" }
+        Write-Host "Native folder pickers selected the same directory and cancellation preserved the source."
     }
 } finally {
     if ($IsWindows -and !$process.HasExited) { taskkill /PID $process.Id /T /F | Out-Null }
     if ($appId) { Stop-Process -Id $appId -Force -ErrorAction SilentlyContinue }
     if (!$process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item Env:PHOTOSORTER_SMOKE_MARKER,Env:PHOTOSORTER_SMOKE_PICKER_MARKER,Env:PHOTOSORTER_SMOKE_SETTINGS_PATH -ErrorAction SilentlyContinue
+    Remove-Item Env:PHOTOSORTER_SMOKE_MARKER,Env:PHOTOSORTER_SMOKE_PICKER_MARKER,Env:PHOTOSORTER_SMOKE_VIRTUALIZATION_MARKER,Env:PHOTOSORTER_SMOKE_THEME_MARKER,Env:PHOTOSORTER_SMOKE_SETTINGS_PATH -ErrorAction SilentlyContinue
 }
