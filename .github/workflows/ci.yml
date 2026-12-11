@@ -83,7 +83,7 @@ jobs:
         run: dotnet test PhotoSorter.UI.Tests/PhotoSorter.UI.Tests.csproj -c Release --no-build --logger "trx;LogFileName=workbench.trx" --results-directory TestResults
       - name: Install Linux GUI dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb libx11-6 libxext6 libxi6 libxrandr2 libxcursor1 libgl1 libfontconfig1 dbus-x11 xdotool scrot
+        run: sudo apt-get update && sudo apt-get install -y xvfb libx11-6 libxext6 libxi6 libxrandr2 libxcursor1 libgl1 libfontconfig1 dbus-x11 xdotool scrot imagemagick
       - name: Uno window smoke test (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a dbus-run-session -- pwsh -File scripts/uno-smoke.ps1

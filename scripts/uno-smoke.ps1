@@ -35,8 +35,24 @@ try {
         if (!$window) { throw "No visible X11 PhotoSorter window" }
         Write-Host "Visible X11 window: $window"
         New-Item -ItemType Directory -Force TestResults | Out-Null
-        & scrot --overwrite TestResults/uno-window.png
-        if ($LASTEXITCODE) { throw "Failed to capture X11 window" }
+        $geometry = (& xdotool getwindowgeometry --shell $window | Out-String) | ConvertFrom-StringData
+        if ($LASTEXITCODE -or [int]$geometry.WIDTH -lt 100 -or [int]$geometry.HEIGHT -lt 100) { throw "Invalid X11 window geometry" }
+        $capture = 'TestResults/uno-screen.png'
+        $image = 'TestResults/uno-window.png'
+        $deadline = [DateTime]::UtcNow.AddSeconds(40)
+        $rendered = $false
+        do {
+            & scrot --overwrite $capture
+            if ($LASTEXITCODE) { throw "Failed to capture X11 screen" }
+            & convert $capture -crop "$($geometry.WIDTH)x$($geometry.HEIGHT)+$($geometry.X)+$($geometry.Y)" +repage $image
+            if ($LASTEXITCODE) { throw "Failed to crop X11 window" }
+            $colors = & identify -format '%k' $image
+            if ($LASTEXITCODE) { throw "Failed to inspect X11 window screenshot" }
+            $rendered = [int]$colors -ge 20
+            if (!$rendered) { Start-Sleep -Milliseconds 500 }
+        } while (!$rendered -and [DateTime]::UtcNow -lt $deadline)
+        if (!$rendered) { throw "X11 window did not render visible interface content" }
+        Write-Host "Rendered X11 window captured ($colors colors)."
     }
     if ($CheckPicker) {
         if (!$IsWindows) { throw "Picker automation requires Windows" }
