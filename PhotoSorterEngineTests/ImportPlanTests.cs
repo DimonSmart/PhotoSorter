@@ -475,6 +475,54 @@ public sealed class ImportPlanTests(ITestOutputHelper output) : IDisposable
     }
 
     [Fact]
+    public void ContentChangeWithRestoredLastWriteTimeRequiresReplanning()
+    {
+        var input = Put(Source, "photo.jpg", "original");
+        var plan = Plan();
+        var lastWrite = File.GetLastWriteTimeUtc(input);
+        // Some filesystems expose coarse timestamp precision. Ensure the change stamp advances.
+        System.Threading.Thread.Sleep(1100);
+        File.WriteAllText(input, "modified");
+        File.SetLastWriteTimeUtc(input, lastWrite);
+        Assert.Equal(lastWrite, File.GetLastWriteTimeUtc(input));
+        Assert.Equal(ImportStatus.RequiresReplanning, Assert.Single(Execute(plan).Items).Status);
+        Assert.Equal("modified", File.ReadAllText(input));
+        Assert.False(File.Exists(Target("photo.jpg")));
+    }
+
+    [Fact]
+    public void DestinationCreatedDuringPublicationIsNotOverwritten()
+    {
+        var source = Put(Source, "a.jpg");
+        var sidecar = Put(Source, "a.xmp");
+        var plan = Plan(Options(sidecars: ["xmp"]));
+        var faulty = ForwardingProxy<IFile>.Wrap(fs.File, (method, args) =>
+        {
+            if (method.Name == "Move" && Equals(args?[1], Target("a.jpg")))
+                File.WriteAllText(Target("a.jpg"), "arrived after check");
+            return (false, null);
+        });
+        var wrapper = ForwardingProxy<IFileSystem>.Wrap(fs, (method, args) =>
+            method.Name == "get_File" ? (true, faulty) : (false, null));
+        var result = new ImportExecutor(wrapper, new PhysicalFileIdentityProvider()).Execute(plan);
+        Assert.Equal(ImportStatus.RequiresReplanning, Assert.Single(result.Items).Status);
+        Assert.Equal("arrived after check", File.ReadAllText(Target("a.jpg")));
+        Assert.True(File.Exists(source));
+        Assert.True(File.Exists(sidecar));
+        Assert.Single(Directory.GetFiles(Destination, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void CommentTokenDoesNotAlterDestinationRootOrFileName()
+    {
+        var input = Put(Source, "photo%Comment%.jpg");
+        var destination = Directory.CreateDirectory(Path.Combine(root.FullName, "%Comment%-library")).FullName;
+        var plan = Plan(Options(pattern: "%Comment%/%YYYY%", destination: destination));
+        Assert.Equal(Path.Combine(destination, "2024", Path.GetFileName(input)), Assert.Single(plan.Items).Destination);
+        Assert.Equal(ImportStatus.Moved, Assert.Single(Execute(plan).Items).Status);
+    }
+
+    [Fact]
     public void SyntheticTenThousandFilesBenchmark()
     {
         const int count = 10_000;

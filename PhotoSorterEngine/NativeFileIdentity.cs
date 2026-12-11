@@ -3,15 +3,19 @@ using System.Runtime.InteropServices;
 
 namespace PhotoSorterEngine;
 
+public sealed record FileIdentityState(string? Identity, string? ChangeStamp);
+
 public interface IFileIdentityProvider
 {
     string? GetIdentity(string path);
     bool? IsCaseSensitive(string directory) => null;
+    FileIdentityState GetState(string path) => new(GetIdentity(path), null);
 }
 
 public sealed class PhysicalFileIdentityProvider : IFileIdentityProvider
 {
-    public string? GetIdentity(string path) => NativeFileIdentity.Read(path);
+    public string? GetIdentity(string path) => NativeFileIdentity.Read(path).Identity;
+    public FileIdentityState GetState(string path) => NativeFileIdentity.Read(path);
     public bool? IsCaseSensitive(string directory) => NativeFileIdentity.IsCaseSensitive(directory);
 }
 
@@ -19,7 +23,7 @@ public sealed class PhysicalFileIdentityProvider : IFileIdentityProvider
 // Never use timestamps or sizes to decide whether two paths refer to the same file.
 internal static class NativeFileIdentity
 {
-    internal static string? Read(string path)
+    internal static FileIdentityState Read(string path)
     {
         try
         {
@@ -29,20 +33,23 @@ internal static class NativeFileIdentity
                 const uint backupSemantics = 0x02000000, openReparsePoint = 0x00200000;
                 using var handle = CreateFileW(path, readAttributes, 7, IntPtr.Zero,
                     openExisting, backupSemantics | openReparsePoint, IntPtr.Zero);
-                if (handle.IsInvalid) return null;
+                if (handle.IsInvalid) return new(null, null);
+                string? change = GetBasicInfo(handle, 0, out var basic, (uint)Marshal.SizeOf<WindowsBasicInfo>())
+                    ? basic.Change.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
                 if (GetFileInformationByHandleEx(handle, 18, out var id, (uint)Marshal.SizeOf<WindowsId>()))
-                    return id.Low == 0 && id.High == 0 ? null : $"win:{id.Volume:X16}:{id.High:X16}{id.Low:X16}";
+                    return new(id.Low == 0 && id.High == 0 ? null : $"win:{id.Volume:X16}:{id.High:X16}{id.Low:X16}", change);
                 if (GetFileInformationByHandle(handle, out var legacy))
-                    return legacy.IndexHigh == 0 && legacy.IndexLow == 0 ? null :
-                        $"win-legacy:{legacy.Volume:X8}:{legacy.IndexHigh:X8}{legacy.IndexLow:X8}";
-                return null;
+                    return new(legacy.IndexHigh == 0 && legacy.IndexLow == 0 ? null :
+                        $"win-legacy:{legacy.Volume:X8}:{legacy.IndexHigh:X8}{legacy.IndexLow:X8}", change);
+                return new(null, change);
             }
             if (OperatingSystem.IsLinux())
             {
                 // Linux statx is an architecture-independent 256-byte UAPI structure.
-                const uint inode = 0x100;
-                if (Statx(-100, path, 0x100, inode, out var s) == 0 && (s.Mask & inode) != 0 && s.Inode != 0)
-                    return $"linux:{s.DeviceMajor:X8}:{s.DeviceMinor:X8}:{s.Inode:X16}";
+                const uint inode = 0x100, ctime = 0x80;
+                if (Statx(-100, path, 0x100, inode | ctime, out var s) == 0)
+                    return new((s.Mask & inode) != 0 && s.Inode != 0 ? $"linux:{s.DeviceMajor:X8}:{s.DeviceMinor:X8}:{s.Inode:X16}" : null,
+                        (s.Mask & ctime) != 0 ? $"{s.ChangeSeconds}:{s.ChangeNanos}" : null);
             }
             if (OperatingSystem.IsMacOS())
             {
@@ -50,14 +57,14 @@ internal static class NativeFileIdentity
                 DarwinStat s;
                 var rc = RuntimeInformation.ProcessArchitecture == Architecture.X64
                     ? DarwinLstatInode64(path, out s) : DarwinLstat(path, out s);
-                if (rc == 0 && s.Inode != 0) return $"mac:{s.Device:X8}:{s.Inode:X16}";
+                if (rc == 0 && s.Inode != 0) return new($"mac:{s.Device:X8}:{s.Inode:X16}", $"{s.ChangeSeconds}:{s.ChangeNanos}");
             }
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
             // Callers fail closed when a destructive duplicate action needs identity.
         }
-        return null;
+        return new(null, null);
     }
 
     internal static bool? IsCaseSensitive(string path)
@@ -114,6 +121,12 @@ internal static class NativeFileIdentity
     private static extern int LinuxGetFlags(SafeFileHandle fd, nuint request, out long flags);
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct WindowsBasicInfo { public long Creation, Access, Write, Change; public uint Attributes; }
+    [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetBasicInfo(SafeFileHandle file, int infoClass, out WindowsBasicInfo result, uint size);
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct WindowsId { public ulong Volume, Low, High; }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -139,6 +152,8 @@ internal static class NativeFileIdentity
     {
         [FieldOffset(0)] public uint Mask;
         [FieldOffset(32)] public ulong Inode;
+        [FieldOffset(96)] public long ChangeSeconds;
+        [FieldOffset(104)] public uint ChangeNanos;
         [FieldOffset(136)] public uint DeviceMajor;
         [FieldOffset(140)] public uint DeviceMinor;
     }
@@ -151,6 +166,8 @@ internal static class NativeFileIdentity
     {
         [FieldOffset(0)] public uint Device;
         [FieldOffset(8)] public ulong Inode;
+        [FieldOffset(64)] public long ChangeSeconds;
+        [FieldOffset(72)] public long ChangeNanos;
     }
     [DllImport("libSystem.B.dylib", EntryPoint = "lstat$INODE64", SetLastError = true)]
     private static extern int DarwinLstatInode64([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out DarwinStat result);

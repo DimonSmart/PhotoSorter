@@ -65,6 +65,8 @@ internal sealed class ConsoleHostedService(ILogger<ConsoleHostedService> logger,
                 if (s.DateDiagnostics && a is not null)
                 {
                     logger.LogInformation("{File}: IPTC checksum: {Checksum}", item.Source, a.IptcChecksum);
+                    foreach (var diagnostic in a.Diagnostics)
+                        logger.LogWarning("{File}: {DateDiagnostic}: {Message}", item.Source, diagnostic.Code, diagnostic.Message);
                     foreach (var c in a.Candidates)
                         logger.LogInformation("{File}: #{Id} {Source}/{Tag} raw={Raw}; date={Date} time={Time} offset={Offset}; {Certainty}; {Kind}; {Status}; {Reason}",
                             item.Source, c.Id, c.Source, c.TagName, c.RawValue, c.Date, c.Time, c.UtcOffset, c.TimeZoneCertainty,
@@ -73,6 +75,9 @@ internal sealed class ConsoleHostedService(ILogger<ConsoleHostedService> logger,
             }
         }
         foreach (var d in plan.Diagnostics) LogDiagnostic(d);
+        if (s.Action == PhotoSorterActions.TestOnly)
+            foreach (var folder in plan.DestinationFolders.OrderBy(p => p.Key, StringComparer.Ordinal))
+                logger.LogInformation("Plan folder {Folder}: {Count}", folder.Key, folder.Value);
         foreach (var pair in plan.Statistics.OrderBy(p => p.Key))
             logger.LogInformation("Plan {Action}: {Count}", pair.Key, pair.Value);
         if (s.Action == PhotoSorterActions.TestOnly) return plan.Diagnostics.Any(d => d.IsError) ? 1 : 0;

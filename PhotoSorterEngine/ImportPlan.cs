@@ -42,7 +42,7 @@ public sealed class ImportOptions
         MediaType == other.MediaType && SidecarExtensions.SequenceEqual(other.SidecarExtensions);
 }
 
-public sealed record FileSnapshot(long Length, DateTime LastWriteUtc, DateTime CreationUtc, string? Identity = null);
+public sealed record FileSnapshot(long Length, DateTime LastWriteUtc, DateTime CreationUtc, string? Identity = null, string? ChangeStamp = null);
 public sealed record ImportDiagnostic(ImportPhase Phase, ImportDiagnosticCode Code, string Message,
     int? ItemId = null, string? Source = null, string? Destination = null, bool IsError = true);
 public sealed record ConflictSnapshot(string Path, bool IsDirectory, FileSnapshot? File, string? Identity);
@@ -69,7 +69,7 @@ public sealed class ImportPlan
     public ImmutableDictionary<ImportAction, int> Statistics { get; }
     public ImmutableDictionary<string, int> DestinationFolders { get; }
     internal ImportPlan(ImportOptions options, IEnumerable<ImportItem> items, IEnumerable<ImportDiagnostic> diagnostics,
-        string? sourceRootIdentity, string? destinationRootIdentity)
+        string? sourceRootIdentity, string? destinationRootIdentity, Func<string, string> destinationKey)
     {
         Options = options;
         SourceRootIdentity = sourceRootIdentity;
@@ -78,8 +78,8 @@ public sealed class ImportPlan
         Diagnostics = diagnostics.Concat(Items.SelectMany(i => i.Diagnostics)).ToImmutableArray();
         Statistics = Items.GroupBy(i => i.Action).ToImmutableDictionary(g => g.Key, g => g.Count());
         DestinationFolders = Items.Where(i => i.Destination != null)
-            .GroupBy(i => Path.GetDirectoryName(i.Destination!)!)
-            .ToImmutableDictionary(g => g.Key, g => g.Count());
+            .GroupBy(i => destinationKey(Path.GetDirectoryName(i.Destination!)!))
+            .ToImmutableDictionary(g => Path.GetDirectoryName(g.First().Destination!)!, g => g.Count());
     }
     public bool IsCurrent(ImportOptions options) => Options.Matches(options);
 }

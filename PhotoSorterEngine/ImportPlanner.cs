@@ -23,10 +23,10 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
         var diagnostics = new List<ImportDiagnostic>();
         var sourceRootIdentity = io.Identity(options.SourceDirectory);
         var destinationRootIdentity = io.Identity(options.DestinationDirectory);
-        var targetComparer = io.ComparerFor(options.DestinationDirectory);
-        var sourceComparer = io.ComparerFor(options.SourceDirectory);
+        string Key(string path) => io.PathKey(options.DestinationDirectory, path);
+        string SourceKey(string path) => io.PathKey(options.SourceDirectory, path);
         var paths = Discover(options, diagnostics, progress, token);
-        var sources = paths.ToHashSet(targetComparer);
+        var sources = paths.Select(Key).ToHashSet(StringComparer.Ordinal);
         var items = new List<ImportItem>(paths.Count);
         int ok = 0, skipped = 0, warnings = diagnostics.Count(d => !d.IsError), errors = diagnostics.Count(d => d.IsError);
         foreach (var path in paths)
@@ -55,11 +55,16 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
                 {
                     var initial = Target(options, path, day);
                     item = item with { InitialDestination = initial, Destination = initial };
-                    io.EnsureSafe(options.DestinationDirectory, initial);
                     if (AlreadyInPlace(options, path, day))
+                    {
+                        io.EnsureSafe(options.DestinationDirectory, path);
                         item = item with { Destination = path, Action = ImportAction.AlreadyInPlace, Reason = ImportReason.AlreadyInPlace };
+                    }
                     else
+                    {
+                        io.EnsureSafe(options.DestinationDirectory, initial);
                         item = item with { Action = options.Mode == ImportMode.Copy ? ImportAction.Copy : ImportAction.Move, Reason = ImportReason.Organize };
+                    }
                 }
             }
             catch (Exception ex) when (Recoverable(ex))
@@ -75,10 +80,10 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
 
         // Existing sources are reserved even when they will move: no operation may overwrite them
         // or rely on their continued existence unless they are already in place.
-        var stationary = items.Where(i => i.Action == ImportAction.AlreadyInPlace).Select(i => i.Source).ToHashSet(targetComparer);
-        var reservations = new Dictionary<string, ImportItem>(targetComparer);
-        var reservedDirectories = new HashSet<string>(targetComparer);
-        var nextSuffix = new Dictionary<string, int>(targetComparer);
+        var stationary = items.Where(i => i.Action == ImportAction.AlreadyInPlace).Select(i => Key(i.Source)).ToHashSet(StringComparer.Ordinal);
+        var reservations = new Dictionary<string, ImportItem>(StringComparer.Ordinal);
+        var reservedDirectories = new HashSet<string>(StringComparer.Ordinal);
+        var nextSuffix = new Dictionary<string, int>(StringComparer.Ordinal);
         ok = skipped = 0;
         warnings = diagnostics.Count(d => !d.IsError); errors = diagnostics.Count(d => d.IsError);
         for (var index = 0; index < items.Count; index++)
@@ -99,12 +104,12 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
                         item = item with { Action = ImportAction.AlreadyInPlace, Reason = ImportReason.SameFile,
                             DestinationSnapshot = io.Snapshot(initial) };
                     }
-                    else if (reservations.TryGetValue(target, out var producer) &&
+                    else if (reservations.TryGetValue(Key(target), out var producer) &&
                         io.Identical(item.Source, producer.Source, token))
                     {
                         item = Duplicate(item, options, target, null, producer.Id);
                     }
-                    else if (!reservations.ContainsKey(target) && (!sources.Contains(target) || stationary.Contains(target)) &&
+                    else if (!reservations.ContainsKey(Key(target)) && (!sources.Contains(Key(target)) || stationary.Contains(Key(target))) &&
                         io.Attributes(target) is FileAttributes attrs && !attrs.HasFlag(FileAttributes.Directory) &&
                         io.Identical(item.Source, target, token))
                     {
@@ -115,19 +120,19 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
                     }
                     else
                     {
-                        bool Occupied(string p) => reservations.ContainsKey(p) || reservedDirectories.Contains(p) ||
-                            sources.Contains(p) || io.Attributes(p) != null;
+                        bool Occupied(string p) => reservations.ContainsKey(Key(p)) || reservedDirectories.Contains(Key(p)) ||
+                            sources.Contains(Key(p)) || io.Attributes(p) != null;
                         if (Occupied(target))
                         {
-                            var suffix = nextSuffix.GetValueOrDefault(initial, 1);
+                            var suffix = nextSuffix.GetValueOrDefault(Key(initial), 1);
                             do
                             {
                                 token.ThrowIfCancellationRequested();
                                 target = Path.Combine(Path.GetDirectoryName(initial)!,
                                     Path.GetFileNameWithoutExtension(initial) + "_" + suffix++ + Path.GetExtension(initial));
                             } while (Occupied(target));
-                            nextSuffix[initial] = suffix;
-                            var existing = !sources.Contains(initial) || stationary.Contains(initial);
+                            nextSuffix[Key(initial)] = suffix;
+                            var existing = !sources.Contains(Key(initial)) || stationary.Contains(Key(initial));
                             var conflict = existing && initialAttributes is FileAttributes attributes
                                 ? new ConflictSnapshot(initial, attributes.HasFlag(FileAttributes.Directory),
                                     attributes.HasFlag(FileAttributes.Directory) ? null : io.Snapshot(initial), initialIdentity)
@@ -138,13 +143,13 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
                         var dir = Path.GetDirectoryName(target)!;
                         while (io.Within(options.DestinationDirectory, dir))
                         {
-                            if (reservations.ContainsKey(dir) || (io.Attributes(dir) is FileAttributes da && !da.HasFlag(FileAttributes.Directory)))
+                            if (reservations.ContainsKey(Key(dir)) || (io.Attributes(dir) is FileAttributes da && !da.HasFlag(FileAttributes.Directory)))
                                 throw new IOException("Destination parent is occupied: " + dir);
-                            reservedDirectories.Add(dir);
+                            reservedDirectories.Add(Key(dir));
                             if (string.Equals(dir, options.DestinationDirectory, StringComparison.Ordinal)) break;
                             dir = Path.GetDirectoryName(dir)!;
                         }
-                        reservations.Add(target, item);
+                        reservations.Add(Key(target), item);
                     }
                 }
                 catch (Exception ex) when (Recoverable(ex))
@@ -157,11 +162,11 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             progress?.Report(new(ImportPhase.Planning, paths.Count, paths.Count, index + 1, ok, skipped, warnings, errors, item.Source));
         }
 
-        var protectedPaths = items.Select(i => i.Destination).OfType<string>().Concat(paths).ToHashSet(targetComparer);
+        var protectedPaths = items.Select(i => i.Destination).OfType<string>().Concat(paths).Select(Key).ToHashSet(StringComparer.Ordinal);
         var assigned = new HashSet<string>(StringComparer.Ordinal);
         var extensions = options.SidecarExtensions.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sidecarDirectories = new Dictionary<string, ILookup<string, string>>(StringComparer.Ordinal);
-        var associatedMedia = items.ToLookup(i => Path.Combine(Path.GetDirectoryName(i.Source)!, Path.GetFileNameWithoutExtension(i.Source)), sourceComparer);
+        var associatedMedia = items.ToLookup(i => SourceKey(Path.Combine(Path.GetDirectoryName(i.Source)!, Path.GetFileNameWithoutExtension(i.Source))), StringComparer.Ordinal);
         for (var index = 0; index < items.Count && options.Mode == ImportMode.Move && extensions.Count > 0; index++)
         {
             token.ThrowIfCancellationRequested();
@@ -170,7 +175,7 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             try
             {
                 var directory = Path.GetDirectoryName(item.Source)!;
-                var associated = associatedMedia[Path.Combine(directory, Path.GetFileNameWithoutExtension(item.Source))].ToArray();
+                var associated = associatedMedia[SourceKey(Path.Combine(directory, Path.GetFileNameWithoutExtension(item.Source)))].ToArray();
                 // Shared sidecars remain until every associated media item has successfully moved.
                 // If any associated media remains at source, the shared sidecar is preserved.
                 if (associated.Any(i => i.Action != ImportAction.Move) || associated[^1].Id != item.Id) continue;
@@ -179,14 +184,14 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
                 {
                     siblings = fs.Directory.EnumerateFiles(directory)
                         .Where(p => extensions.Contains(Path.GetExtension(p)))
-                        .Order(StringComparer.Ordinal).ToLookup(p => Path.GetFileNameWithoutExtension(p), sourceComparer);
+                        .Order(StringComparer.Ordinal).ToLookup(p => Path.GetFileNameWithoutExtension(p), io.ComparerFor(directory));
                     sidecarDirectories.Add(directory, siblings);
                 }
                 var sidecars = ImmutableArray.CreateBuilder<SidecarPlan>();
                 foreach (var path in siblings[Path.GetFileNameWithoutExtension(item.Source)])
                 {
                     token.ThrowIfCancellationRequested();
-                    if (protectedPaths.Contains(path) || MediaTypeExtensions.All.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) || assigned.Contains(path)) continue;
+                    if (protectedPaths.Contains(Key(path)) || MediaTypeExtensions.All.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) || assigned.Contains(path)) continue;
                     io.EnsureSafe(options.SourceDirectory, path);
                     sidecars.Add(new(path, io.Snapshot(path), requiredMoves));
                 }
@@ -206,7 +211,7 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             foreach (var item in items) Count(item, ref ok, ref skipped, ref warnings, ref errors);
             progress.Report(new(ImportPhase.Planning, paths.Count, paths.Count, paths.Count, ok, skipped, warnings, errors, null));
         }
-        return new ImportPlan(options, items, diagnostics, sourceRootIdentity, destinationRootIdentity);
+        return new ImportPlan(options, items, diagnostics, sourceRootIdentity, destinationRootIdentity, Key);
     }
 
     private List<string> Discover(ImportOptions options, List<ImportDiagnostic> diagnostics,
@@ -215,6 +220,7 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
         var pending = new Stack<string>();
         pending.Push(options.SourceDirectory);
         var paths = new HashSet<string>(StringComparer.Ordinal);
+        var visitedDirectories = new HashSet<string>(StringComparer.Ordinal);
         var extensions = GetFileExtensions(options.MediaType).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sourceIdentity = io.Identity(options.SourceDirectory);
         var targetIdentity = io.Identity(options.DestinationDirectory);
@@ -229,6 +235,11 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             try
             {
                 io.EnsureSafe(options.SourceDirectory, dir);
+                if (io.Identity(dir) is string identity && !visitedDirectories.Add(identity))
+                {
+                    diagnostics.Add(new(ImportPhase.Discovery, ImportDiagnosticCode.InvalidPath, "Repeated physical directory skipped.", Source: dir, IsError: false));
+                    continue;
+                }
                 foreach (var path in fs.Directory.EnumerateFileSystemEntries(dir))
                 {
                     token.ThrowIfCancellationRequested();
@@ -273,7 +284,10 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
 
     private string Target(ImportOptions options, string source, DateOnly day)
     {
-        var pattern = options.NamePattern.Replace("%Comment%", "", StringComparison.OrdinalIgnoreCase);
+        var pattern = string.Join(Path.DirectorySeparatorChar,
+            options.NamePattern.Replace("%Comment%", "", StringComparison.OrdinalIgnoreCase)
+                .Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries));
+        ValidatePattern(pattern);
         return Path.GetFullPath(renamer.Rename(source, day.ToDateTime(TimeOnly.MinValue), options.DestinationDirectory, pattern));
     }
 
@@ -294,13 +308,21 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             if (number < DateOnly.MinValue.DayNumber || number > DateOnly.MaxValue.DayNumber) continue;
             var pattern = renamer.Rename(source, DateOnly.FromDayNumber(number).ToDateTime(TimeOnly.MinValue),
                 options.DestinationDirectory, options.NamePattern);
-            var relative = RelativeDirectory(options.DestinationDirectory, Path.GetDirectoryName(pattern)!);
-            var parts = Regex.Split(relative, "%Comment%", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            var wildcard = "[^" + Regex.Escape(Path.DirectorySeparatorChar.ToString()) + "]*";
-            var expression = "\\A" + string.Join(wildcard, parts.Select(Regex.Escape)) + "\\z";
-            var actual = RelativeDirectory(options.DestinationDirectory, Path.GetDirectoryName(source)!);
-            if (Regex.IsMatch(actual, expression, RegexOptions.CultureInvariant |
-                (io.ComparerFor(options.DestinationDirectory) == StringComparer.OrdinalIgnoreCase ? RegexOptions.IgnoreCase : RegexOptions.None))) return true;
+            var expected = RelativeDirectory(options.DestinationDirectory, Path.GetDirectoryName(Path.GetFullPath(pattern))!).Split(Path.DirectorySeparatorChar);
+            var actual = RelativeDirectory(options.DestinationDirectory, Path.GetDirectoryName(source)!).Split(Path.DirectorySeparatorChar);
+            if (expected.Length != actual.Length) continue;
+            var parent = options.DestinationDirectory;
+            bool matches = true;
+            for (int i = 0; i < expected.Length; i++)
+            {
+                var parts = Regex.Split(expected[i], "%Comment%", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                var expression = "\\A" + string.Join(".*", parts.Select(Regex.Escape)) + "\\z";
+                if (!Regex.IsMatch(actual[i], expression, RegexOptions.CultureInvariant | RegexOptions.Singleline |
+                    (io.ComparerFor(parent) == StringComparer.OrdinalIgnoreCase ? RegexOptions.IgnoreCase : RegexOptions.None)))
+                { matches = false; break; }
+                parent = Path.Combine(parent, actual[i]);
+            }
+            if (matches) return true;
         }
         return false;
     }

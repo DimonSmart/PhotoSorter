@@ -10,13 +10,16 @@ internal sealed class ImportFileOperations(IFileSystem fs, IFileIdentityProvider
 {
     // Real paths are enumerated exactly once. Detect case behavior without writing probe files.
     private readonly ConcurrentDictionary<string, StringComparer> comparers = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(string Root, string Directory), string> directoryKeys = new();
     private readonly IFileIdentityProvider? identities = provider ?? (fs is FileSystem ? new PhysicalFileIdentityProvider() : null);
     internal string? Identity(string path) => identities?.GetIdentity(path);
-    internal void ResetComparers() => comparers.Clear();
+    internal void ResetComparers() { comparers.Clear(); directoryKeys.Clear(); }
 
     internal StringComparer ComparerFor(string root)
     {
         if (comparers.TryGetValue(root, out var cached)) return cached;
+        if (!fs.Directory.Exists(root) && Path.GetDirectoryName(root) is string parent)
+            return comparers[root] = ComparerFor(parent);
         if (identities?.IsCaseSensitive(root) is bool nativeCase)
             return comparers[root] = nativeCase ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
         var fallback = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
@@ -50,11 +53,24 @@ internal sealed class ImportFileOperations(IFileSystem fs, IFileIdentityProvider
     {
         var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
         if (string.Equals(root, path, StringComparison.Ordinal) || path.StartsWith(prefix, StringComparison.Ordinal)) return true;
-        var comparer = ComparerFor(root);
+        var comparer = StringComparer.OrdinalIgnoreCase;
         if (!comparer.Equals(root, path) && !(path.Length > prefix.Length && comparer.Equals(path[..prefix.Length], prefix))) return false;
         // Never mistake distinct case-sensitive sibling roots for the selected directory.
         var identity = Identity(root);
         return identity is not null && identity == Identity(path[..root.Length]);
+    }
+
+    // Keys normalize each segment using the rules of its actual parent, rather than assuming
+    // every directory on a volume (or every volume on an OS) uses the same case semantics.
+    internal string PathKey(string root, string path)
+    {
+        if (!Within(root, path)) return "outside:" + path;
+        if (path.Length == root.Length) return "";
+        var parent = Path.GetDirectoryName(path)!;
+        var parentKey = directoryKeys.GetOrAdd((root, parent), k => PathKey(k.Root, k.Directory));
+        var name = Path.GetFileName(path);
+        if (ComparerFor(parent) == StringComparer.OrdinalIgnoreCase) name = name.ToUpperInvariant();
+        return parentKey + "/" + name;
     }
 
     internal FileAttributes? Attributes(string path)
@@ -81,7 +97,8 @@ internal sealed class ImportFileOperations(IFileSystem fs, IFileIdentityProvider
     {
         var info = fs.FileInfo.New(path);
         if (!info.Exists) throw new FileNotFoundException("File not found.", path);
-        return new(info.Length, info.LastWriteTimeUtc, info.CreationTimeUtc, Identity(path));
+        var state = identities?.GetState(path);
+        return new(info.Length, info.LastWriteTimeUtc, info.CreationTimeUtc, state?.Identity, state?.ChangeStamp);
     }
 
     internal bool Identical(string a, string b, CancellationToken token)
