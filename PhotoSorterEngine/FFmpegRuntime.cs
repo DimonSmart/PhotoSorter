@@ -37,7 +37,7 @@ internal static class FFmpegRuntime
                     : throw new PlatformNotSupportedException($"FFmpeg is not configured for {rid}.");
         var missing = names.Where(name => !File.Exists(Path.Combine(folder, name))).ToArray();
         if (missing.Length != 0)
-            throw new InvalidOperationException($"FFmpeg 6 shared libraries for {rid} ({architecture}) are missing in '{folder}': {string.Join(", ", missing)}. Set PHOTOSORTER_FFMPEG_PATH to an absolute path containing compatible libraries, or on Windows run scripts/install-ffmpeg.ps1 before building.");
+            throw new InvalidOperationException($"FFmpeg 6 shared libraries for {rid} ({architecture}) are missing in '{folder}': {string.Join(", ", missing)}. Set PHOTOSORTER_FFMPEG_PATH to an absolute path containing compatible libraries, or build the pinned shared libraries with scripts/build-ffmpeg.sh before building.");
 
         FFmpegLoader.FFmpegPath = folder;
         return true;
