@@ -2,7 +2,7 @@
 
 # PhotoSorter
 
-Organize photographs and videos into a date-based library. The shared import engine and CLI are retained while a future Uno Platform desktop interface is planned (see [.idd/intent](.idd/intent/INDEX.md)).
+Organize photographs and videos into a date-based library. The Uno Preview Workbench uses the shared import engine alongside the CLI (see [.idd/intent](.idd/intent/INDEX.md)).
 
 ## Build and test
 
@@ -62,7 +62,7 @@ For a compatible shared build, set the environment variable `PHOTOSORTER_FFMPEG_
 
 ## Platform support
 
-CI targets Windows (all eight projects), macOS and Linux (engine, CLI and tests). Windows legacy graphical interfaces remain in the solution; the planned Uno interface is not yet implemented. Windows x64 video smoke coverage uses a generated tiny MP4 (FFmpeg lavfi color, MPEG-4 codec, creation_time 2020-01-02T03:04:05Z). The other platforms explicitly skip the bundled native video test. See Actions for actual build and test status.
+CI builds the full solution on Windows and portable engine, CLI, Uno and test projects on macOS and Linux. Legacy Windows graphical interfaces remain in the solution. Windows x64 video smoke coverage uses a generated tiny MP4 (FFmpeg lavfi color, MPEG-4 codec, creation_time 2020-01-02T03:04:05Z). The other platforms explicitly skip the bundled native video test. See Actions for actual build and test status.
 
 `pwsh ./scripts/cli-smoke.ps1` checks Help, published launch, dry run and file copy/move with disposable data and an intentionally missing FFmpeg directory.
 
