@@ -3,6 +3,18 @@ using System.Runtime.InteropServices;
 
 namespace PhotoSorterEngine;
 
+public interface IFileIdentityProvider
+{
+    string? GetIdentity(string path);
+    bool? IsCaseSensitive(string directory) => null;
+}
+
+public sealed class PhysicalFileIdentityProvider : IFileIdentityProvider
+{
+    public string? GetIdentity(string path) => NativeFileIdentity.Read(path);
+    public bool? IsCaseSensitive(string directory) => NativeFileIdentity.IsCaseSensitive(directory);
+}
+
 // Narrow platform adapter for the file identity that System.IO does not expose.
 // Never use timestamps or sizes to decide whether two paths refer to the same file.
 internal static class NativeFileIdentity
@@ -47,6 +59,59 @@ internal static class NativeFileIdentity
         }
         return null;
     }
+
+    internal static bool? IsCaseSensitive(string path)
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                using var handle = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+                if (!handle.IsInvalid && GetCaseSensitiveInfo(handle, 23, out var flags, sizeof(uint)))
+                    return (flags & 1) != 0;
+            }
+            if (OperatingSystem.IsMacOS())
+            {
+                var value = DarwinPathConf(path, 11); // _PC_CASE_SENSITIVE, <sys/unistd.h>
+                if (value is 0 or 1) return value == 1;
+            }
+            if (OperatingSystem.IsLinux())
+            {
+                // FAT, exFAT, NTFS and SMB commonly resolve names case-insensitively.
+                // For ordinary Linux filesystems first inspect per-directory casefold flags.
+                if (LinuxStatFs(path, out var stat) == 0 && stat.Type is 0x4d44 or 0x2011bab0) return false;
+                int fd = LinuxOpen(path, 0x90000); // O_RDONLY | O_DIRECTORY | O_CLOEXEC
+                if (fd >= 0)
+                {
+                    using var handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+                    if (LinuxGetFlags(handle, IntPtr.Size == 8 ? 0x80086601u : 0x80046601u, out var flags) == 0 &&
+                        (flags & 0x40000000) != 0) return false;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException or IOException or UnauthorizedAccessException)
+        {
+            // Fall back to read-only name probes.
+        }
+        return null;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCaseSensitiveInfo(SafeFileHandle file, int infoClass, out uint flags, uint size);
+
+    [DllImport("libSystem.B.dylib", EntryPoint = "pathconf", SetLastError = true)]
+    private static extern long DarwinPathConf([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int name);
+
+    [StructLayout(LayoutKind.Explicit, Size = 256)]
+    private struct LinuxFs { [FieldOffset(0)] public nint Type; }
+    [DllImport("libc", EntryPoint = "statfs", SetLastError = true)]
+    private static extern int LinuxStatFs([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out LinuxFs stat);
+    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
+    private static extern int LinuxOpen([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+    [DllImport("libc", EntryPoint = "ioctl", SetLastError = true)]
+    private static extern int LinuxGetFlags(SafeFileHandle fd, nuint request, out long flags);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct WindowsId { public ulong Volume, Low, High; }

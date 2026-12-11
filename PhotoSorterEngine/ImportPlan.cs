@@ -46,7 +46,7 @@ public sealed record FileSnapshot(long Length, DateTime LastWriteUtc, DateTime C
 public sealed record ImportDiagnostic(ImportPhase Phase, ImportDiagnosticCode Code, string Message,
     int? ItemId = null, string? Source = null, string? Destination = null, bool IsError = true);
 public sealed record ConflictSnapshot(string Path, bool IsDirectory, FileSnapshot? File, string? Identity);
-public sealed record SidecarPlan(string Path, FileSnapshot Snapshot);
+public sealed record SidecarPlan(string Path, FileSnapshot Snapshot, ImmutableArray<int> RequiredMoves);
 public sealed record ImportItem(int Id, string Source, string? InitialDestination, string? Destination,
     MediaType MediaType, ImportAction Action, ImportReason Reason, MediaDateAnalysis? DateAnalysis,
     FileSnapshot? SourceSnapshot, FileSnapshot? DestinationSnapshot, int? DependsOn,
@@ -95,9 +95,11 @@ public sealed class ImportResult
     public bool Cancelled { get; }
     public ImmutableArray<ImportItemResult> Items { get; }
     public ImmutableDictionary<ImportStatus, int> Statistics { get; }
-    internal ImportResult(Guid planId, bool cancelled, IEnumerable<ImportItemResult> items)
+    public ImmutableArray<ImportDiagnostic> Diagnostics { get; }
+    internal ImportResult(Guid planId, bool cancelled, IEnumerable<ImportItemResult> items, IEnumerable<ImportDiagnostic> globalDiagnostics)
     {
         PlanId = planId; Cancelled = cancelled; Items = items.ToImmutableArray();
+        Diagnostics = globalDiagnostics.Concat(Items.SelectMany(i => i.Diagnostics)).ToImmutableArray();
         Statistics = Items.GroupBy(i => i.Status).ToImmutableDictionary(g => g.Key, g => g.Count());
     }
 }

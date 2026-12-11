@@ -1,17 +1,24 @@
 using System.IO.Abstractions;
+using System.Collections.Concurrent;
 
 namespace PhotoSorterEngine;
 
 // All filesystem operations go through the injected abstraction. Paths are normalized separately.
-internal sealed class ImportFileOperations(IFileSystem fs)
+internal sealed class InvalidImportPathException(string message) : IOException(message);
+
+internal sealed class ImportFileOperations(IFileSystem fs, IFileIdentityProvider? provider = null)
 {
     // Real paths are enumerated exactly once. Detect case behavior without writing probe files.
-    private readonly Dictionary<string, StringComparer> comparers = new(StringComparer.Ordinal);
-    internal string? Identity(string path) => fs is FileSystem ? NativeFileIdentity.Read(path) : null;
+    private readonly ConcurrentDictionary<string, StringComparer> comparers = new(StringComparer.Ordinal);
+    private readonly IFileIdentityProvider? identities = provider ?? (fs is FileSystem ? new PhysicalFileIdentityProvider() : null);
+    internal string? Identity(string path) => identities?.GetIdentity(path);
+    internal void ResetComparers() => comparers.Clear();
 
     internal StringComparer ComparerFor(string root)
     {
         if (comparers.TryGetValue(root, out var cached)) return cached;
+        if (identities?.IsCaseSensitive(root) is bool nativeCase)
+            return comparers[root] = nativeCase ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
         var fallback = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
         try
         {
@@ -59,12 +66,12 @@ internal sealed class ImportFileOperations(IFileSystem fs)
 
     internal void EnsureSafe(string root, string path)
     {
-        if (!Within(root, path)) throw new IOException("Path escapes selected root: " + path);
+        if (!Within(root, path)) throw new InvalidImportPathException("Path escapes selected root: " + path);
         var current = path;
         while (true)
         {
             if (Attributes(current) is FileAttributes attributes && attributes.HasFlag(FileAttributes.ReparsePoint))
-                throw new IOException("Symbolic link or reparse point: " + current);
+                throw new InvalidImportPathException("Symbolic link or reparse point: " + current);
             if (current.Length == root.Length && Within(root, current)) break;
             current = Path.GetDirectoryName(current) ?? throw new IOException("Path has no parent.");
         }
@@ -82,6 +89,12 @@ internal sealed class ImportFileOperations(IFileSystem fs)
         if (Snapshot(a).Length != Snapshot(b).Length) return false;
         using var left = fs.File.Open(a, FileMode.Open, FileAccess.Read, FileShare.Read);
         using var right = fs.File.Open(b, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return Identical(left, right, token);
+    }
+
+    internal static bool Identical(Stream left, Stream right, CancellationToken token)
+    {
+        if (left.Length != right.Length) return false;
         var x = new byte[128 * 1024];
         var y = new byte[x.Length];
         while (true)

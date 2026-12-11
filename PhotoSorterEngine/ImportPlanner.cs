@@ -7,12 +7,14 @@ using static PhotoSorterEngine.MediaTypeExtensions;
 
 namespace PhotoSorterEngine;
 
-public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor dates, IRenamer renamer)
+public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor dates, IRenamer renamer, IFileIdentityProvider? identities = null)
 {
-    private readonly ImportFileOperations io = new(fs);
+    private readonly ImportFileOperations io = new(fs, identities);
 
     public ImportPlan Plan(ImportOptions options, IProgress<ImportProgress>? progress = null, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
+        io.ResetComparers();
         ValidatePattern(options.NamePattern);
         io.EnsureSafe(options.SourceDirectory, options.SourceDirectory);
         io.EnsureSafe(options.DestinationDirectory, options.DestinationDirectory);
@@ -26,6 +28,7 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
         var paths = Discover(options, diagnostics, progress, token);
         var sources = paths.ToHashSet(targetComparer);
         var items = new List<ImportItem>(paths.Count);
+        int ok = 0, skipped = 0, warnings = diagnostics.Count(d => !d.IsError), errors = diagnostics.Count(d => d.IsError);
         foreach (var path in paths)
         {
             token.ThrowIfCancellationRequested();
@@ -61,11 +64,13 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             }
             catch (Exception ex) when (Recoverable(ex))
             {
-                item = Fail(item, ImportReason.PlanningError, ImportDiagnosticCode.PlanningFailed, ex.Message);
+                item = Fail(item, ex is InvalidImportPathException ? ImportReason.InvalidPath : ImportReason.PlanningError,
+                    ex is InvalidImportPathException ? ImportDiagnosticCode.InvalidPath : ImportDiagnosticCode.PlanningFailed, ex.Message);
             }
             items.Add(item);
-            progress?.Report(new(ImportPhase.Metadata, paths.Count, paths.Count, items.Count, 0,
-                0, 0, 0, path));
+            Count(item, ref ok, ref skipped, ref warnings, ref errors);
+            progress?.Report(new(ImportPhase.Metadata, paths.Count, paths.Count, items.Count, ok,
+                skipped, warnings, errors, path));
         }
 
         // Existing sources are reserved even when they will move: no operation may overwrite them
@@ -74,6 +79,8 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
         var reservations = new Dictionary<string, ImportItem>(targetComparer);
         var reservedDirectories = new HashSet<string>(targetComparer);
         var nextSuffix = new Dictionary<string, int>(targetComparer);
+        ok = skipped = 0;
+        warnings = diagnostics.Count(d => !d.IsError); errors = diagnostics.Count(d => d.IsError);
         for (var index = 0; index < items.Count; index++)
         {
             token.ThrowIfCancellationRequested();
@@ -146,13 +153,15 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
                 }
                 items[index] = item;
             }
-            progress?.Report(new(ImportPhase.Planning, paths.Count, paths.Count, index + 1, 0, 0, 0, 0, item.Source));
+            Count(item, ref ok, ref skipped, ref warnings, ref errors);
+            progress?.Report(new(ImportPhase.Planning, paths.Count, paths.Count, index + 1, ok, skipped, warnings, errors, item.Source));
         }
 
         var protectedPaths = items.Select(i => i.Destination).OfType<string>().Concat(paths).ToHashSet(targetComparer);
         var assigned = new HashSet<string>(StringComparer.Ordinal);
         var extensions = options.SidecarExtensions.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sidecarDirectories = new Dictionary<string, ILookup<string, string>>(StringComparer.Ordinal);
+        var associatedMedia = items.ToLookup(i => Path.Combine(Path.GetDirectoryName(i.Source)!, Path.GetFileNameWithoutExtension(i.Source)), sourceComparer);
         for (var index = 0; index < items.Count && options.Mode == ImportMode.Move && extensions.Count > 0; index++)
         {
             token.ThrowIfCancellationRequested();
@@ -161,6 +170,11 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             try
             {
                 var directory = Path.GetDirectoryName(item.Source)!;
+                var associated = associatedMedia[Path.Combine(directory, Path.GetFileNameWithoutExtension(item.Source))].ToArray();
+                // Shared sidecars remain until every associated media item has successfully moved.
+                // If any associated media remains at source, the shared sidecar is preserved.
+                if (associated.Any(i => i.Action != ImportAction.Move) || associated[^1].Id != item.Id) continue;
+                var requiredMoves = associated.Where(i => i.Id != item.Id).Select(i => i.Id).ToImmutableArray();
                 if (!sidecarDirectories.TryGetValue(directory, out var siblings))
                 {
                     siblings = fs.Directory.EnumerateFiles(directory)
@@ -174,7 +188,7 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
                     token.ThrowIfCancellationRequested();
                     if (protectedPaths.Contains(path) || MediaTypeExtensions.All.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) || assigned.Contains(path)) continue;
                     io.EnsureSafe(options.SourceDirectory, path);
-                    sidecars.Add(new(path, io.Snapshot(path)));
+                    sidecars.Add(new(path, io.Snapshot(path), requiredMoves));
                 }
                 foreach (var sidecar in sidecars) assigned.Add(sidecar.Path);
                 items[index] = item with { Sidecars = sidecars.ToImmutable() };
@@ -185,6 +199,13 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             }
         }
         token.ThrowIfCancellationRequested();
+        // Final progress includes any errors found while planning sidecars.
+        if (progress is not null)
+        {
+            ok = skipped = 0; warnings = diagnostics.Count(d => !d.IsError); errors = diagnostics.Count(d => d.IsError);
+            foreach (var item in items) Count(item, ref ok, ref skipped, ref warnings, ref errors);
+            progress.Report(new(ImportPhase.Planning, paths.Count, paths.Count, paths.Count, ok, skipped, warnings, errors, null));
+        }
         return new ImportPlan(options, items, diagnostics, sourceRootIdentity, destinationRootIdentity);
     }
 
@@ -235,7 +256,8 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             {
                 diagnostics.Add(new(ImportPhase.Discovery, ImportDiagnosticCode.DiscoveryFailed, ex.Message, Source: dir));
             }
-            progress?.Report(new(ImportPhase.Discovery, paths.Count, null, 0, 0, 0, 0, diagnostics.Count, dir));
+            progress?.Report(new(ImportPhase.Discovery, paths.Count, null, 0, 0, 0,
+                diagnostics.Count(d => !d.IsError), diagnostics.Count(d => d.IsError), dir));
         }
         return paths.Order(StringComparer.Ordinal).ToList();
     }
@@ -251,10 +273,16 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
 
     private string Target(ImportOptions options, string source, DateOnly day)
     {
-        var path = renamer.Rename(source, day.ToDateTime(TimeOnly.MinValue), options.DestinationDirectory, options.NamePattern);
-        // Only remove markers in the directory pattern, never from the media filename.
-        var dir = Path.GetDirectoryName(path)!.Replace("%Comment%", "", StringComparison.OrdinalIgnoreCase);
-        return Path.GetFullPath(Path.Combine(dir, Path.GetFileName(source)));
+        var pattern = options.NamePattern.Replace("%Comment%", "", StringComparison.OrdinalIgnoreCase);
+        return Path.GetFullPath(renamer.Rename(source, day.ToDateTime(TimeOnly.MinValue), options.DestinationDirectory, pattern));
+    }
+
+    private static void Count(ImportItem item, ref int ok, ref int skipped, ref int warnings, ref int errors)
+    {
+        if (item.Action is ImportAction.Copy or ImportAction.Move or ImportAction.RemoveDuplicateSource) ok++;
+        else if (item.Action != ImportAction.Error) skipped++;
+        warnings += item.Diagnostics.Count(d => !d.IsError);
+        errors += item.Diagnostics.Count(d => d.IsError);
     }
 
     private bool AlreadyInPlace(ImportOptions options, string source, DateOnly day)

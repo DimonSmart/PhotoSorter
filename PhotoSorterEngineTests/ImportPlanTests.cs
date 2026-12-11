@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.ExceptionServices;
 using System.IO.Abstractions;
 using System.Text;
 using PhotoSorterEngine;
@@ -16,7 +19,7 @@ public sealed class ImportPlanTests(ITestOutputHelper output) : IDisposable
     private string Destination => Directory.CreateDirectory(Path.Combine(root.FullName, "destination")).FullName;
     private string Put(string dir, string relative, string data = "original")
     {
-        var path = Path.Combine(dir, relative);
+        var path = Path.GetFullPath(Path.Combine(dir, relative));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, data);
         return path;
@@ -317,6 +320,158 @@ public sealed class ImportPlanTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(ImportStatus.RequiresReplanning, Assert.Single(Execute(plan).Items).Status);
         Assert.True(File.Exists(input));
         Assert.True(File.Exists(sidecar));
+    }
+
+    [Fact]
+    public void OriginalConflictDisappearingRequiresReplanning()
+    {
+        var source = Put(Source, "photo.jpg");
+        var occupied = Put(Destination, "2024/03/10/photo.jpg", "different");
+        var plan = Plan();
+        Assert.True(Assert.Single(plan.Items).NameConflictResolved);
+        File.Delete(occupied);
+        Assert.Equal(ImportStatus.RequiresReplanning, Assert.Single(Execute(plan).Items).Status);
+        Assert.True(File.Exists(source));
+        Assert.False(File.Exists(Target("photo_1.jpg")));
+    }
+
+    [Fact]
+    public void HardLinkedSourceAndDestinationAreNotDeleted()
+    {
+        var source = Put(Source, "photo.jpg");
+        var target = Target("photo.jpg");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        if (OperatingSystem.IsWindows())
+            Assert.True(CreateHardLinkWindows(target, source, IntPtr.Zero));
+        else
+            Assert.Equal(0, LinkUnix(source, target));
+        var plan = Plan();
+        Assert.Equal(ImportAction.AlreadyInPlace, Assert.Single(plan.Items).Action);
+        Assert.Equal(ImportReason.SameFile, Assert.Single(plan.Items).Reason);
+        Assert.Equal(ImportStatus.AlreadyInPlace, Assert.Single(Execute(plan).Items).Status);
+        Assert.True(File.Exists(source));
+        Assert.True(File.Exists(target));
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateHardLinkW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateHardLinkWindows(string newPath, string existingPath, IntPtr reserved);
+    [DllImport("libc", EntryPoint = "link", SetLastError = true)]
+    private static extern int LinkUnix([MarshalAs(UnmanagedType.LPUTF8Str)] string existingPath,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string newPath);
+
+    [Fact]
+    public void CaseBehaviorFollowsDestinationFilesystem()
+    {
+        Put(Source, "a/photo.jpg", "a");
+        Put(Source, "b/PHOTO.JPG", "b");
+        var probe = Put(Destination, "case-probe");
+        var insensitive = File.Exists(Path.Combine(Destination, "CASE-PROBE"));
+        File.Delete(probe);
+        var plan = Plan();
+        Assert.Equal(2, plan.Items.Length);
+        Assert.Equal(insensitive ? 1 : 0, plan.Items.Count(i => i.NameConflictResolved));
+        Assert.All(Execute(plan).Items, i => Assert.Equal(ImportStatus.Moved, i.Status));
+        Assert.Equal(2, Directory.GetFiles(Destination, "*", SearchOption.AllDirectories).Length);
+    }
+
+    [Fact]
+    public void RootReplacementDoesNotExecuteOldPlan()
+    {
+        var source = Put(Source, "photo.jpg");
+        var destination = Destination;
+        var plan = Plan();
+        Directory.Move(destination, Path.Combine(root.FullName, "old-destination"));
+        Directory.CreateDirectory(destination);
+        Assert.Equal(ImportStatus.RequiresReplanning, Assert.Single(Execute(plan).Items).Status);
+        Assert.True(File.Exists(source));
+        Assert.Empty(Directory.GetFileSystemEntries(destination));
+    }
+
+    [Fact]
+    public void SharedSidecarIsPreservedIfOneAssociatedMediaMoveFails()
+    {
+        var jpg = Put(Source, "photo.jpg");
+        Put(Source, "photo.png");
+        var sidecar = Put(Source, "photo.xmp");
+        var plan = Plan(Options(sidecars: ["xmp"]));
+        Assert.Single(plan.Items.SelectMany(i => i.Sidecars));
+        File.AppendAllText(jpg, "changed");
+        var result = Execute(plan);
+        Assert.Equal(ImportStatus.RequiresReplanning, result.Items[0].Status);
+        Assert.Equal(ImportStatus.PartialSuccess, result.Items[1].Status);
+        Assert.True(File.Exists(sidecar));
+        Assert.True(File.Exists(Target("photo.png")));
+    }
+
+    [Fact]
+    public void SidecarDeleteErrorIsPartialSuccessAndOtherFilesContinue()
+    {
+        Put(Source, "a.jpg");
+        var sidecar = Put(Source, "a.xmp");
+        Put(Source, "b.jpg");
+        var plan = Plan(Options(sidecars: ["xmp"]));
+        var faulty = ForwardingProxy<IFile>.Wrap(fs.File, (method, args) =>
+        {
+            if (method.Name == "Delete" && Equals(args?[0], sidecar)) throw new IOException("Injected cleanup failure");
+            return (false, null);
+        });
+        var wrapper = ForwardingProxy<IFileSystem>.Wrap(fs, (method, args) =>
+            method.Name == "get_File" ? (true, faulty) : (false, null));
+        var result = new ImportExecutor(wrapper, new PhysicalFileIdentityProvider()).Execute(plan);
+        Assert.Equal(ImportStatus.PartialSuccess, result.Items[0].Status);
+        Assert.Equal(ImportStatus.Moved, result.Items[1].Status);
+        Assert.True(File.Exists(sidecar));
+        Assert.True(File.Exists(Target("a.jpg")));
+        Assert.False(result.Items[0].Sidecars[0].Deleted);
+        Assert.Equal(ImportDiagnosticCode.SidecarFailed, result.Items[0].Sidecars[0].Diagnostic!.Code);
+    }
+
+    [Fact]
+    public void FailedPublicationPreservesMediaAndSidecars()
+    {
+        var source = Put(Source, "a.jpg");
+        var sidecar = Put(Source, "a.xmp");
+        Put(Source, "b.jpg");
+        var plan = Plan(Options(sidecars: ["xmp"]));
+        var faulty = ForwardingProxy<IFile>.Wrap(fs.File, (method, args) =>
+        {
+            if (method.Name == "Move" && Equals(args?[1], Target("a.jpg"))) throw new IOException("Injected write failure");
+            return (false, null);
+        });
+        var wrapper = ForwardingProxy<IFileSystem>.Wrap(fs, (method, args) =>
+            method.Name == "get_File" ? (true, faulty) : (false, null));
+        var result = new ImportExecutor(wrapper, new PhysicalFileIdentityProvider()).Execute(plan);
+        Assert.Equal(ImportStatus.Error, result.Items[0].Status);
+        Assert.Equal(ImportStatus.Moved, result.Items[1].Status);
+        Assert.True(File.Exists(source));
+        Assert.True(File.Exists(sidecar));
+        Assert.False(File.Exists(Target("a.jpg")));
+        Assert.Single(Directory.GetFiles(Destination, "*", SearchOption.AllDirectories));
+    }
+
+    public class ForwardingProxy<T> : DispatchProxy where T : class
+    {
+        private T inner = null!;
+        private Func<MethodInfo, object?[]?, (bool Handled, object? Value)> intercept = null!;
+        public static T Wrap(T inner, Func<MethodInfo, object?[]?, (bool Handled, object? Value)> intercept)
+        {
+            var proxy = Create<T, ForwardingProxy<T>>();
+            var state = (ForwardingProxy<T>)(object)proxy;
+            state.inner = inner; state.intercept = intercept;
+            return proxy;
+        }
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            var (handled, value) = intercept(targetMethod!, args);
+            if (handled) return value;
+            try { return targetMethod!.Invoke(inner, args); }
+            catch (TargetInvocationException ex) when (ex.InnerException is not null)
+            {
+                ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                throw;
+            }
+        }
     }
 
     [Fact]
