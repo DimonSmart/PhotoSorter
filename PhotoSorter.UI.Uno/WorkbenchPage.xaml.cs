@@ -53,7 +53,10 @@ public sealed partial class WorkbenchPage : Page
                 await vm.AnalyzeAsync();
                 await Task.Delay(3000);
                 var realized = Enumerable.Range(0, FileList.Items.Count).Count(i => FileList.ContainerFromIndex(i) != null);
-                File.WriteAllText(virtualizationMarker, $"{FileList.Items.Count} {realized} {vm.State}");
+                if (FileList.Items.Count > 0) FileList.ScrollIntoView(FileList.Items[^1]);
+                await Task.Delay(1000);
+                var lastRealized = FileList.Items.Count > 0 && FileList.ContainerFromIndex(FileList.Items.Count - 1) != null;
+                File.WriteAllText(virtualizationMarker, $"{FileList.Items.Count} {realized} {vm.State} {lastRealized}");
             }
             var pickerMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_PICKER_MARKER");
             if (!string.IsNullOrEmpty(pickerMarker))

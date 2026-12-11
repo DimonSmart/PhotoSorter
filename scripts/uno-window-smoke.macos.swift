@@ -19,8 +19,10 @@ while Date() < deadline && windowID == nil {
         (((window[kCGWindowBounds as String] as? [String: Any])?["Height"] as? NSNumber)?.doubleValue ?? 0) >= 100
     }
     windowID = window?[kCGWindowNumber as String] as? Int
-    if let bounds = window?[kCGWindowBounds as String] as? CFDictionary,
-       let rect = CGRect(dictionaryRepresentation: bounds) { windowBounds = rect }
+    if let bounds = window?[kCGWindowBounds as String] as? [String: NSNumber],
+       let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"] {
+        windowBounds = CGRect(x: x.doubleValue, y: y.doubleValue, width: width.doubleValue, height: height.doubleValue)
+    }
     if windowID == nil { Thread.sleep(forTimeInterval: 0.5) }
 }
 guard let id = windowID else { fatalError("No visible application window") }

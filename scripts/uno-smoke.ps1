@@ -44,10 +44,10 @@ try {
     }
     if ($CheckVirtualization) {
         $result = (Wait-Marker $virtualizationMarker 120).Trim() -split ' '
-        if ($result.Count -ne 3 -or $result[0] -ne '500' -or [int]$result[1] -lt 1 -or [int]$result[1] -ge 100 -or $result[2] -ne 'Ready') {
+        if ($result.Count -ne 4 -or $result[0] -ne '500' -or [int]$result[1] -lt 1 -or [int]$result[1] -ge 100 -or $result[2] -ne 'Ready' -or $result[3] -ne 'True') {
             throw "File list did not virtualize 500 planned items: $result"
         }
-        Write-Host "File list virtualized 500 items with $($result[1]) realized containers."
+        Write-Host "File list virtualized 500 items with $($result[1]) realized containers and scrolled to the last item."
     }
     if ($IsLinux) {
         $window = $null
