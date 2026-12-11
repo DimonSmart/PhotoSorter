@@ -1,0 +1,131 @@
+using PhotoSorterEngine;
+using System.Diagnostics;
+
+namespace PhotoSorter.Workbench;
+
+public sealed partial class WorkbenchViewModel
+{
+    private readonly Func<ImportPlan, IProgress<ImportProgress>, CancellationToken, ImportResult> execute;
+    private TaskCompletionSource? operationFinished;
+    private bool importing;
+    private ImportResult? lastResult;
+    public ImportResult? LastResult { get => lastResult; private set => SetProperty(ref lastResult, value); }
+    public bool IsShowingResults => LastResult != null;
+    public bool IsImporting => importing;
+    public bool CanEditConfiguration => !IsImporting;
+    public bool CanCancel => IsAnalyzing && State != WorkbenchState.Cancelling;
+    public bool CanExecute => !IsAnalyzing && Validation == "" &&
+        (!Settings.Preview || State == WorkbenchState.Ready && CurrentPlan is { Items.IsEmpty: false } p && p.IsCurrent(Settings.ToOptions()));
+    public CommunityToolkit.Mvvm.Input.IAsyncRelayCommand ExecuteCommand { get; }
+    public CommunityToolkit.Mvvm.Input.IRelayCommand NextImportCommand { get; }
+    public Task WaitForIdleAsync() => operationFinished?.Task ?? Task.CompletedTask;
+
+    public async Task ExecuteAsync()
+    {
+        if (IsAnalyzing) return;
+        ImportOptions options;
+        try { options = Settings.ToOptions(); }
+        catch (Exception ex) { Message = ex.Message; Notify(); return; }
+        var preview = Settings.Preview;
+        var prepared = CurrentPlan;
+        if (preview && (State != WorkbenchState.Ready || prepared == null || prepared.Items.IsEmpty || !prepared.IsCurrent(options)))
+            return;
+
+        using var cts = new CancellationTokenSource();
+        active = cts;
+        importing = true;
+        operationFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        LastResult = null;
+        ClearPlan(); // consume the preview before any file operation
+        Search = ""; Filter = PreviewFilter.All;
+        Message = ""; Progress = null;
+        State = preview ? WorkbenchState.Executing : WorkbenchState.DirectPlanning;
+        Notify();
+        var reporter = CreateReporter(cts);
+        try
+        {
+            var executingPlan = preview ? prepared! : await Task.Run(() => plan(options, reporter, cts.Token), cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+            State = WorkbenchState.Executing;
+            Progress = new(ImportPhase.Execution, executingPlan.Items.Length, executingPlan.Items.Length, 0, 0, 0, 0, 0, null);
+            Notify();
+            // Do not cancel the Task itself: the executor must return the actual partial result.
+            var result = await Task.Run(() => execute(executingPlan, reporter, cts.Token));
+            if (result.PlanId != executingPlan.Id) throw new InvalidOperationException("Result does not belong to the executed plan.");
+            ShowResults(executingPlan, result);
+        }
+        catch (OperationCanceledException) { State = WorkbenchState.Cancelled; Message = "Operation cancelled before execution completed."; }
+        catch (Exception ex) { State = WorkbenchState.Failed; Message = ex.ToString(); }
+        finally { FinishOperation(); }
+    }
+
+    private void ShowResults(ImportPlan executed, ImportResult result)
+    {
+        var items = executed.Items.ToDictionary(i => i.Id);
+        rows = result.Items.Select(r => new FileRow(items[r.Id], r)).ToArray();
+        LastResult = result;
+        var root = new FolderNode("All results", null, rows.Length);
+        foreach (var status in Enum.GetValues<ImportStatus>())
+            root.Children.Add(new FolderNode(status.ToString(), null, result.Statistics.GetValueOrDefault(status)) { ResultStatus = status });
+        root.Children.Add(new FolderNode("Warnings", null, rows.Count(r => r.HasWarning)) { ResultWarnings = true });
+        folders = [root];
+        State = WorkbenchState.Results;
+        Message = result.Cancelled ? "Import cancelled; completed operations retained." :
+            result.Statistics.ContainsKey(ImportStatus.RequiresReplanning) ? "Some operations require a new Analyze." : "Import finished.";
+        OnPropertyChanged(nameof(Folders));
+        Folder = root;
+    }
+
+    public void NextImport()
+    {
+        if (IsAnalyzing || LastResult == null) return;
+        State = Settings.Preview ? WorkbenchState.Initial : WorkbenchState.PreviewDisabled;
+        Message = "Ready for next import. Last results retained.";
+        Notify();
+    }
+
+    private static string ResultSummary(ImportResult result) =>
+        $"Results · Found {result.Items.Length}" + (result.Cancelled ? " · Cancelled" : "") + "\n" +
+        string.Join("    ", Enum.GetValues<ImportStatus>().Select(s => $"{s}: {result.Statistics.GetValueOrDefault(s)}")) +
+        string.Concat(result.Diagnostics.Where(d => d.ItemId == null).Select(d => "\n" + d.Message));
+
+    private static string ResultDetails(ImportItem item, ImportItemResult result) =>
+        $"Source: {item.Source}\nPlanned destination: {item.Destination ?? "Unassigned"}\nActual destination: {result.Destination ?? "Not placed"}\nPlanned action: {result.PlannedAction}\nActual status: {result.Status}\nSource removed: {result.SourceRemoved}\nPlanning reason: {item.Reason}\n" +
+        (result.Status == ImportStatus.RequiresReplanning ? "Analyze again before retrying.\n" : "") +
+        string.Concat(result.Sidecars.Select(s => $"Sidecar: {s.Path} — {(s.Deleted ? "Deleted" : "Retained")} {s.Diagnostic?.Message}\n")) +
+        string.Join("\n", result.Diagnostics.Select(d => $"{(d.IsError ? "Error" : "Warning")} ({d.Code}): {d.Message}"));
+
+    private IProgress<ImportProgress> CreateReporter(CancellationTokenSource cts)
+    {
+        var ui = new Progress<ImportProgress>(p =>
+        {
+            if (ReferenceEquals(active, cts)) { Progress = p; OnPropertyChanged(nameof(Status)); }
+        });
+        return new ThrottledProgress(ui);
+    }
+
+    private sealed class ThrottledProgress(IProgress<ImportProgress> target) : IProgress<ImportProgress>
+    {
+        private readonly Stopwatch clock = Stopwatch.StartNew();
+        private ImportPhase? phase;
+        private long last = -100;
+        public void Report(ImportProgress p)
+        {
+            var now = clock.ElapsedMilliseconds;
+            if (phase == p.Phase && now - last < 100 && p.Processed != p.Total) return;
+            phase = p.Phase;
+            last = now;
+            target.Report(p);
+        }
+    }
+
+    private void FinishOperation()
+    {
+        active = null;
+        importing = false;
+        var completion = operationFinished;
+        operationFinished = null;
+        Notify();
+        completion?.TrySetResult();
+    }
+}
