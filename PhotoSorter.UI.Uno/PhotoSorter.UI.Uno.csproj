@@ -5,8 +5,10 @@
     <IsUnoHead>true</IsUnoHead>
     <ApplicationTitle>PhotoSorter</ApplicationTitle>
     <ApplicationId>com.dimonsmart.photosorter</ApplicationId>
-    <UnoFeatures>Skia;Resizetizer</UnoFeatures>
+    <UnoFeatures>Skia</UnoFeatures>
     <UnoIconForegroundScale>0.8</UnoIconForegroundScale>
+    <UnoIconBackgroundFile>Assets/Icons/icon.svg</UnoIconBackgroundFile>
+    <UnoIconForegroundFile>Assets/Icons/icon_foreground.svg</UnoIconForegroundFile>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PhotoSorter.UI.Core/PhotoSorter.UI.Core.csproj" />

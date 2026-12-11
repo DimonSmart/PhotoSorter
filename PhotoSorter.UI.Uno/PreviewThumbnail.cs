@@ -38,7 +38,7 @@ internal static class PreviewImages
         if (!info.Exists || info.Length != request.Snapshot.Length ||
             info.LastWriteTimeUtc != request.Snapshot.LastWriteUtc ||
             info.Attributes.HasFlag(System.IO.FileAttributes.ReparsePoint)) return null;
-        using var source = request.Photo ? DecodePhoto(request) : DecodeVideo(request.Path);
+        using var source = request.Photo ? DecodePhoto(request) : DecodeVideo(request.Path, request.MaxPixels);
         if (source is null) return null;
         if (request.MaxPixels <= 0 || Math.Max(source.Width, source.Height) <= request.MaxPixels)
         {
@@ -115,9 +115,9 @@ internal static class PreviewImages
         }
     }
 
-    private static SKBitmap? DecodeVideo(string path)
+    private static SKBitmap? DecodeVideo(string path, int maxPixels)
     {
-        var frame = VideoPreview.ReadFirstFrame(path);
+        var frame = VideoPreview.ReadFirstFrame(path, maxPixels);
         if (frame.Width <= 0 || frame.Height <= 0 || frame.Rgba.LongLength != (long)frame.Width * frame.Height * 4) return null;
         var bitmap = new SKBitmap(frame.Width, frame.Height, SKColorType.Rgba8888, SKAlphaType.Opaque);
         Marshal.Copy(frame.Rgba, 0, bitmap.GetPixels(), frame.Rgba.Length);

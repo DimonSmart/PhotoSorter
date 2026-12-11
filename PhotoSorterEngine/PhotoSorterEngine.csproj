@@ -8,7 +8,6 @@
 
   <ItemGroup>
 
-    <PackageReference Include="FFMediaToolkit" />
     <PackageReference Include="Functional.Maybe" />
     <PackageReference Include="MetadataExtractor" />
     <PackageReference Include="ResultMonad" />

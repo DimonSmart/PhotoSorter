@@ -7,6 +7,9 @@ on:
     tags: ['v*']
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   package:
     strategy:
@@ -36,7 +39,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y patchelf xvfb libx11-6 libxext6 libxi6 libxrandr2 libxcursor1 libgl1 libfontconfig1 dbus-x11 xdotool scrot imagemagick
+          sudo apt-get install -y build-essential xvfb libx11-6 libxext6 libxi6 libxrandr2 libxcursor1 libgl1 libfontconfig1 dbus-x11 xdotool scrot imagemagick
           bash scripts/build-ffmpeg.sh
       - name: Native FFmpeg (macOS)
         if: runner.os == 'macOS'
@@ -78,10 +81,11 @@ jobs:
       - name: Check pinned FFmpeg against NVD
         shell: pwsh
         run: |
-          $version = [regex]::Match((Get-Content -Raw scripts/build-ffmpeg.sh), '(?m)^version=(\d+\.\d+\.\d+)$').Groups[1].Value
+          $version = [regex]::Match((Get-Content -Raw scripts/build-ffmpeg.sh), '(?m)^version=(\d+\.\d+(?:\.\d+)?)$').Groups[1].Value
           if (!$version) { throw 'FFmpeg version missing' }
           $cpe = [Uri]::EscapeDataString("cpe:2.3:a:ffmpeg:ffmpeg:${version}:*:*:*:*:*:*:*")
           $report = Invoke-RestMethod "https://services.nvd.nist.gov/rest/json/cves/2.0?cpeName=$cpe&noRejected"
+          if ($null -eq $report.totalResults) { throw 'Malformed NVD response' }
           $report | ConvertTo-Json -Depth 100 | Set-Content ffmpeg-nvd-audit.json
           if ($report.totalResults -gt 0) { throw "FFmpeg $version has $($report.totalResults) NVD matches; review before publishing" }
       - uses: actions/upload-artifact@v4

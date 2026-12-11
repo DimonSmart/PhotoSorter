@@ -3,7 +3,7 @@
 Install a stable .NET 10 SDK (see global.json), PowerShell 7, Git and the native build prerequisites below.
 
 - Windows x64: MSYS2 UCRT64, mingw-w64-ucrt-x86_64-gcc, make, curl, openssl, tar, xz.
-- Linux x64 (Ubuntu 24.04 CI baseline): C compiler, make, curl, openssl, tar, xz, patchelf. Desktop smoke additionally uses xvfb, libx11-6, libxext6, libxi6, libxrandr2, libxcursor1, libgl1, libfontconfig1, dbus-x11, xdotool, scrot and imagemagick.
+- Linux x64 (Ubuntu 24.04 CI baseline): C compiler, make, curl, openssl, tar, xz. Desktop smoke additionally uses xvfb, libx11-6, libxext6, libxi6, libxrandr2, libxcursor1, libgl1, libfontconfig1, dbus-x11, xdotool, scrot and imagemagick.
 - macOS arm64 or x64: Xcode command line tools, make, curl, openssl, tar, xz and a graphical login session for desktop verification. Build natively for the intended architecture.
 
 From the repository root, use Bash (UCRT64 on Windows):
@@ -12,7 +12,7 @@ From the repository root, use Bash (UCRT64 on Windows):
 bash scripts/build-ffmpeg.sh
 ```
 
-The script verifies the pinned FFmpeg source archive SHA-256, builds LGPL shared libraries and writes a distribution-source manifest. The same source/version is used on every target. FFMediaToolkit 4.5.1 requires the FFmpeg 6 ABI; do not replace its shared libraries with FFmpeg 7 binaries. To use a compatible external installation instead, set PHOTOSORTER_FFMPEG_PATH to the library directory.
+The script verifies the pinned FFmpeg source archive SHA-256, builds LGPL native tools and writes a distribution-source manifest. The same source/version is used on every target. FFMediaToolkit 4.5.1 required FFmpeg 6; the latest FFMediaToolkit 4.8.1 requires FFmpeg 7. To avoid the obsolete native ABI and contain decoder crashes, the engine uses separate FFmpeg 9.1 and ffprobe processes with bounded output and time limits. The tools are not a security sandbox. To override them, set PHOTOSORTER_FFMPEG_PATH to an absolute directory containing compatible ffmpeg and ffprobe executables.
 
 ```sh
 dotnet restore PhotoSorter.sln

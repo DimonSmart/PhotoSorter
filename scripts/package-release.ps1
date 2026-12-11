@@ -63,6 +63,11 @@ try {
         Copy-Item 'README.md' $target
         if (Test-Path 'LICENSE') { Copy-Item 'LICENSE' $target }
         Copy-Item "$report/*" $target
+        if (!$IsWindows) {
+            Get-ChildItem $target -Recurse -File | Where-Object { $_.Name -in @('ffmpeg','ffprobe') } | ForEach-Object {
+                Checked chmod @('+x', $_.FullName)
+            }
+        }
         if (!(Get-ChildItem $target -Recurse -File -Filter 'distribution-source.txt')) { throw "Native media payload missing in $target" }
     }
     $guiExtracted = Package $desktop "PhotoSorter-$Version-$Rid"
