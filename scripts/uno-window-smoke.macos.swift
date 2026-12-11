@@ -30,6 +30,7 @@ let displayBounds = CGDisplayBounds(CGMainDisplayID())
 guard !windowBounds.isEmpty, displayBounds.insetBy(dx: -1, dy: -1).contains(windowBounds) else {
     fatalError("Application window \(windowBounds) extends outside display \(displayBounds)")
 }
+Thread.sleep(forTimeInterval: 3)
 
 func colorCount(at path: String) -> Int {
 guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
