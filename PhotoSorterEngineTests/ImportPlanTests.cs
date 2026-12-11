@@ -557,7 +557,7 @@ public sealed class ImportPlanTests(ITestOutputHelper output) : IDisposable
     [InlineData(1_000)]
     [InlineData(10_000)]
     [InlineData(100_000)]
-    public void SyntheticTenThousandFilesBenchmark(int count)
+    public void SyntheticCollectionBenchmark(int count)
     {
         var source = Source;
         // A minimal JPEG with an XMP capture date, independent of external binaries and fixtures.
@@ -580,6 +580,26 @@ public sealed class ImportPlanTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(count, fake.Items.Length);
         Assert.Equal(count, real.Items.Length);
         Assert.Equal(count, real.Statistics[ImportAction.Copy]);
+        Assert.Empty(Directory.GetFileSystemEntries(Destination));
+    }
+
+    [Theory]
+    [InlineData(1_000)]
+    [InlineData(10_000)]
+    [InlineData(100_000)]
+    public void RealFixtureCollectionBenchmark(int count)
+    {
+        var source = Source;
+        var fixture = Path.Combine(AppContext.BaseDirectory, "TestData", "Canon", "Canon_40D.jpg");
+        for (int i = 0; i < count; i++) File.Copy(fixture, Path.Combine(source, $"photo-{i:D6}.jpg"));
+        var memory = GC.GetTotalMemory(true);
+        var measured = new MeasuredDates(new FileCreationDatetimeExtractor(fs));
+        var sw = Stopwatch.StartNew();
+        var result = new ImportPlanner(fs, measured, new Renamer()).Plan(Options(ImportMode.Copy));
+        sw.Stop();
+        output.WriteLine($"REAL BENCHMARK files={count} planning_ms={sw.Elapsed.TotalMilliseconds:F1} metadata_ms={measured.Elapsed.TotalMilliseconds:F1} retained_bytes={GC.GetTotalMemory(false) - memory} peak_working_set_bytes={Process.GetCurrentProcess().PeakWorkingSet64}");
+        Assert.Equal(count, result.Items.Length);
+        Assert.Equal(count, result.Statistics[ImportAction.Copy]);
         Assert.Empty(Directory.GetFileSystemEntries(Destination));
     }
 

@@ -60,11 +60,33 @@ internal static class PreviewImages
     {
         using var stream = File.OpenRead(request.Path);
         using var codec = SKCodec.Create(stream);
-        if (codec is null) return null;
-        var info = codec.Info;
-        if (request.MaxPixels > 0 && Math.Max(info.Width, info.Height) > request.MaxPixels)
+        if (codec is not null)
         {
-            var size = codec.GetScaledDimensions((float)request.MaxPixels / Math.Max(info.Width, info.Height));
+            var decoded = DecodeCodec(codec, request.MaxPixels);
+            if (decoded is not null) return decoded;
+        }
+        if (Path.GetExtension(request.Path).Equals(".dng", StringComparison.OrdinalIgnoreCase))
+        {
+            using var raw = File.OpenRead(request.Path);
+            var jpeg = EmbeddedPhotoPreview.ReadTiffJpeg(raw);
+            if (jpeg is not null)
+            {
+                using var preview = new MemoryStream(jpeg, writable: false);
+                using var previewCodec = SKCodec.Create(preview);
+                if (previewCodec is not null) return DecodeCodec(previewCodec, request.MaxPixels);
+            }
+        }
+        if (Path.GetExtension(request.Path).Equals(".heic", StringComparison.OrdinalIgnoreCase))
+            return DecodeVideo(request.Path);
+        return null;
+    }
+
+    private static SKBitmap? DecodeCodec(SKCodec codec, int maxPixels)
+    {
+        var info = codec.Info;
+        if (maxPixels > 0 && Math.Max(info.Width, info.Height) > maxPixels)
+        {
+            var size = codec.GetScaledDimensions((float)maxPixels / Math.Max(info.Width, info.Height));
             info = new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         }
         if (info.Width <= 0 || info.Height <= 0 || (long)info.Width * info.Height > MaximumDecodedPixels) return null;

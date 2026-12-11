@@ -69,6 +69,9 @@ jobs:
       - name: Uno window smoke test (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a dbus-run-session -- pwsh -File scripts/uno-smoke.ps1 -CheckVirtualization
+      - name: Uno large real-media collection (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a dbus-run-session -- pwsh -File scripts/uno-smoke.ps1 -CheckVirtualization -CollectionSize 10000
       - name: Uno window and native picker smoke test (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

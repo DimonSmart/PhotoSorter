@@ -1,4 +1,4 @@
-param([string]$Executable, [switch]$CheckPicker, [switch]$CheckVirtualization, [ValidateSet('Light', 'Dark')][string]$ExpectedTheme)
+param([ValidateRange(500,100000)][int]$CollectionSize = 500, [string]$Executable, [switch]$CheckPicker, [switch]$CheckVirtualization, [ValidateSet('Light', 'Dark')][string]$ExpectedTheme)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ("photosorter-smoke-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $root | Out-Null
@@ -18,7 +18,8 @@ if ($CheckVirtualization) {
     $source = Join-Path $root 'media'
     New-Item -ItemType Directory -Path $source | Out-Null
     $fixture = 'PhotoSorterEngineTests/TestData/Canon/Canon_40D.jpg'
-    1..500 | ForEach-Object { Copy-Item $fixture (Join-Path $source "$_.jpg") }
+    $env:PHOTOSORTER_SMOKE_COLLECTION_SIZE = "$CollectionSize"
+    1..$CollectionSize | ForEach-Object { Copy-Item $fixture (Join-Path $source "$_.jpg") }
     @{ Source = $source; Destination = $selection } | ConvertTo-Json | Set-Content -Encoding utf8 $env:PHOTOSORTER_SMOKE_SETTINGS_PATH
     $env:PHOTOSORTER_SMOKE_VIRTUALIZATION_MARKER = $virtualizationMarker
 }
@@ -48,11 +49,15 @@ try {
         Write-Host "Workbench uses the $actualTheme system theme."
     }
     if ($CheckVirtualization) {
-        $result = (Wait-Marker $virtualizationMarker 120).Trim() -split ' '
-        if ($result.Count -ne 5 -or $result[0] -ne '500' -or [int]$result[1] -lt 1 -or [int]$result[1] -ge 100 -or $result[2] -ne 'Ready' -or $result[3] -ne 'True' -or [int]$result[4] -lt 1 -or [int]$result[4] -ge 100) {
-            throw "File list did not virtualize 500 planned items: $result"
+        $result = (Wait-Marker $virtualizationMarker 300).Trim() -split ' '
+        if ($result.Count -ne 5 -or [int]$result[0] -ne $CollectionSize -or [int]$result[1] -lt 1 -or [int]$result[1] -ge 100 -or $result[2] -ne 'Ready' -or $result[3] -ne 'True' -or [int]$result[4] -lt 1 -or [int]$result[4] -ge 100) {
+            throw "File list did not virtualize $CollectionSize planned items: $result"
         }
-        Write-Host "Both views virtualized 500 items (table $($result[1]), grid $($result[4]) realized containers); thumbnail, details, selection and viewer checks passed."
+        Write-Host "Both views virtualized $CollectionSize items (table $($result[1]), grid $($result[4]) realized containers); thumbnail, details, selection and viewer checks passed."
+        $metrics = (Wait-Marker "$virtualizationMarker.metrics" 10).Trim()
+        Write-Host $metrics
+        New-Item -ItemType Directory -Force TestResults | Out-Null
+        $metrics | Set-Content "TestResults/ui-benchmark-$CollectionSize.txt"
         try {
             $importResult = (Wait-Marker "$virtualizationMarker.import" 90).Trim()
             if ($importResult -ne "Copy Move Results OK") { throw "Uno import smoke failed: $importResult" }

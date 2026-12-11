@@ -20,6 +20,10 @@ public sealed partial class WorkbenchPage : Page
     private bool syncingFiles;
     private GridCard[][] gridRows = [];
     private int gridColumns = 1;
+    private long gridRevision;
+    private Task gridRefresh = Task.CompletedTask;
+    private Dictionary<int, GridCard> gridCards = new();
+    private GridCard? selectedCard;
     private CancellationTokenSource? viewerLoad;
     private bool fitImage = true;
     private double zoom = 1;
@@ -75,11 +79,23 @@ public sealed partial class WorkbenchPage : Page
             var virtualizationMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_VIRTUALIZATION_MARKER");
             if (!string.IsNullOrEmpty(virtualizationMarker))
             {
+                var expectedCount = int.TryParse(Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_COLLECTION_SIZE"), out var size) ? size : 500;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var heartbeat = 0;
+                var timer = DispatcherQueue.CreateTimer();
+                timer.Interval = TimeSpan.FromMilliseconds(50);
+                timer.Tick += (_, _) => heartbeat++;
+                timer.Start();
                 await vm.AnalyzeAsync();
+                await gridRefresh;
+                var planningMs = clock.Elapsed.TotalMilliseconds;
+                timer.Stop();
+                if (expectedCount >= 1000 && heartbeat < 1)
+                    throw new InvalidOperationException("UI dispatcher did not run during large collection analysis.");
                 await Task.Delay(2500);
                 var gridRealized = Enumerable.Range(0, GridFiles.Items.Count)
                     .Where(i => GridFiles.ContainerFromIndex(i) != null).Sum(i => ((GridCard[])GridFiles.Items[i]).Length);
-                if (gridRows.Sum(r => r.Length) != 500 || gridRealized < 1 || gridRealized >= 100)
+                if (gridRows.Sum(r => r.Length) != expectedCount || gridRealized < 1 || gridRealized >= 100)
                     throw new InvalidOperationException($"Grid virtualization failed: {gridRows.Sum(r => r.Length)} / {gridRealized}");
                 var first = vm.Files[0];
                 vm.Selected = first;
@@ -89,11 +105,13 @@ public sealed partial class WorkbenchPage : Page
                 await Task.Delay(2500);
                 if (!ReferenceEquals(FileList.SelectedItem, first) || !ReferenceEquals(vm.Selected, first))
                     throw new InvalidOperationException("Table view did not preserve selection.");
+                clock.Restart();
                 using (var thumbnailTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
                 {
                     if (await PreviewImages.LoadAsync(first, 256, thumbnailTimeout.Token) is not { PixelWidth: > 0, PixelHeight: > 0 })
                         throw new InvalidOperationException("Real photo thumbnail decoding failed.");
                 }
+                var thumbnailMs = clock.Elapsed.TotalMilliseconds;
                 ViewerOverlay.Visibility = Visibility.Visible;
                 UpdateViewer();
                 for (int attempt = 0; attempt < 100 && ViewerImage.Source is null; attempt++) await Task.Delay(100);
@@ -106,20 +124,41 @@ public sealed partial class WorkbenchPage : Page
                 if (!ReferenceEquals(vm.Selected, vm.Files[1])) throw new InvalidOperationException("Next photo failed.");
                 CloseViewer();
                 vm.Selected = first;
+                clock.Restart();
                 vm.Search = first.Name;
+                await vm.WaitForFileRefreshAsync();
+                var filterMs = clock.Elapsed.TotalMilliseconds;
                 if (!vm.Files.Contains(first)) throw new InvalidOperationException("Search removed matching selection.");
                 vm.Search = "";
+                await vm.WaitForFileRefreshAsync();
+                clock.Restart();
+                vm.Descending = true;
+                await vm.WaitForFileRefreshAsync();
+                vm.Descending = false;
+                await vm.WaitForFileRefreshAsync();
+                var sortMs = clock.Elapsed.TotalMilliseconds / 2;
+                clock.Restart();
+                vm.Folder = vm.Folders[0].Children[0];
+                await vm.WaitForFileRefreshAsync();
+                vm.Folder = vm.Folders[0];
+                await vm.WaitForFileRefreshAsync();
+                var folderMs = clock.Elapsed.TotalMilliseconds / 2;
                 await Task.Delay(1000);
                 var realized = Enumerable.Range(0, FileList.Items.Count).Count(i => FileList.ContainerFromIndex(i) != null);
                 if (FileList.Items.Count > 0) FileList.ScrollIntoView(FileList.Items[^1]);
                 await Task.Delay(1000);
                 var lastRealized = FileList.Items.Count > 0 && FileList.ContainerFromIndex(FileList.Items.Count - 1) != null;
                 var tableCount = FileList.Items.Count;
+                clock.Restart();
                 vm.View = PreviewView.Grid;
+                await gridRefresh;
+                var gridMs = clock.Elapsed.TotalMilliseconds;
                 vm.Selected = first;
                 if (gridRows.Length > 0) GridFiles.ScrollIntoView(gridRows[0]);
                 DetailsPivot.SelectedIndex = 1;
                 await Task.Delay(1000);
+                File.WriteAllText(virtualizationMarker + ".metrics", FormattableString.Invariant(
+                    $"UI BENCHMARK files={expectedCount} planning_ms={planningMs:F1} filter_ms={filterMs:F1} sort_ms={sortMs:F1} folder_ms={folderMs:F1} thumbnail_ms={thumbnailMs:F1} grid_ms={gridMs:F1} heartbeat={heartbeat} working_set_bytes={Environment.WorkingSet}"));
                 File.WriteAllText(virtualizationMarker, $"{tableCount} {realized} {vm.State} {lastRealized} {gridRealized}");
                 try { await SmokeImportAsync(virtualizationMarker + ".import"); }
                 catch (Exception ex)
@@ -346,7 +385,7 @@ public sealed partial class WorkbenchPage : Page
             }
             else
             {
-                GridFiles.ItemsSource = null; gridRows = [];
+                gridRevision++; GridFiles.ItemsSource = null; gridRows = []; gridCards = new(); selectedCard = null;
                 FileList.ItemsSource = vm.Files; FileList.SelectedItem = vm.Selected;
             }
         }
@@ -361,8 +400,12 @@ public sealed partial class WorkbenchPage : Page
         try
         {
             if (vm.View == PreviewView.Grid)
-                foreach (var card in gridRows.SelectMany(r => r))
-                    card.IsSelected = ReferenceEquals(card.Row, vm.Selected);
+            {
+                if (selectedCard is not null) selectedCard.IsSelected = false;
+                selectedCard = vm.Selected is { } row && gridCards.TryGetValue(row.Item.Id, out var card)
+                    && ReferenceEquals(card.Row, row) ? card : null;
+                if (selectedCard is not null) selectedCard.IsSelected = true;
+            }
             else FileList.SelectedItem = vm.Selected;
         }
         finally { syncingFiles = false; }
@@ -376,9 +419,32 @@ public sealed partial class WorkbenchPage : Page
     private void RebuildGridRows()
     {
         gridColumns = PreviewGridLayout.Columns(GridFiles.ActualWidth);
-        gridRows = vm.Files.Select(r => new GridCard(r) { IsSelected = ReferenceEquals(r, vm.Selected) })
-            .Chunk(gridColumns).ToArray();
-        GridFiles.ItemsSource = gridRows;
+        var columns = gridColumns;
+        var source = vm.Files;
+        var revision = ++gridRevision;
+        if (source.Count >= 1000)
+        {
+            GridFiles.ItemsSource = null;
+            gridRows = []; gridCards = new(); selectedCard = null;
+        }
+        gridRefresh = RebuildAsync();
+
+        async Task RebuildAsync()
+        {
+            (GridCard[][] Rows, Dictionary<int, GridCard> Cards) Build()
+            {
+                var cards = source.Select(r => new GridCard(r)).ToArray();
+                return (cards.Chunk(columns).ToArray(), cards.ToDictionary(c => c.Row.Item.Id));
+            }
+            var projection = source.Count >= 1000 ? await Task.Run(Build) : Build();
+            if (revision != gridRevision || vm.View != PreviewView.Grid) return;
+            gridRows = projection.Rows;
+            gridCards = projection.Cards;
+            selectedCard = vm.Selected is { } row && gridCards.TryGetValue(row.Item.Id, out var card)
+                && ReferenceEquals(card.Row, row) ? card : null;
+            if (selectedCard is not null) selectedCard.IsSelected = true;
+            GridFiles.ItemsSource = gridRows;
+        }
     }
     private void GridFilesSizeChanged(object sender, SizeChangedEventArgs e)
     {

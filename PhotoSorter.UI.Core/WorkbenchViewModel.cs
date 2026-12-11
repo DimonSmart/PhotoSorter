@@ -40,7 +40,7 @@ public sealed record FileRow(ImportItem Item, ImportItemResult? Result = null)
     public bool HasError => Result is { } result ? result.Status is ImportStatus.Error or ImportStatus.RequiresReplanning or ImportStatus.PartialSuccess : Item.Action == ImportAction.Error || Item.Diagnostics.Any(d => d.IsError);
     public string Attention => Result is not null ? ResultStatusText.Describe(Result.Status) + (HasWarning ? " · Warning" : "") : HasError ? "Error" + (HasWarning ? " · Warning" : "") : HasWarning ? "Warning" : "OK";
     public string Size => Item.Size is long size ? $"{size:N0} B" : "—";
-    public bool IsPhoto => Item.MediaType == MediaType.Images;
+    public bool IsPhoto => Item.MediaType == MediaType.Images || Path.GetExtension(Item.Source).Equals(".insp", StringComparison.OrdinalIgnoreCase);
     public string Caption => $"{Name}  |  {Item.MediaType}  |  {Item.Action}  |  {Item.DateAnalysis?.OrganizationDate?.ToString("yyyy-MM-dd") ?? "—"}  |  {Item.Diagnostics.Count(d => d.IsError)} errors / {Item.Diagnostics.Count(d => !d.IsError)} warnings";
 }
 
