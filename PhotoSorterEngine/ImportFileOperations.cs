@@ -5,14 +5,49 @@ namespace PhotoSorterEngine;
 // All filesystem operations go through the injected abstraction. Paths are normalized separately.
 internal sealed class ImportFileOperations(IFileSystem fs)
 {
-    internal static StringComparer PathComparer { get; } = OperatingSystem.IsLinux()
-        ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+    // Real paths are enumerated exactly once. Detect case behavior without writing probe files.
+    private readonly Dictionary<string, StringComparer> comparers = new(StringComparer.Ordinal);
+    internal string? Identity(string path) => fs is FileSystem ? NativeFileIdentity.Read(path) : null;
 
-    internal static bool Within(string root, string path)
+    internal StringComparer ComparerFor(string root)
     {
-        if (PathComparer.Equals(root, path)) return true;
+        if (comparers.TryGetValue(root, out var cached)) return cached;
+        var fallback = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        try
+        {
+            // Existing children tell us how THIS directory resolves names. Empty roots fall back
+            // to testing the root's own name (then the platform default if no letters are present).
+            foreach (var path in fs.Directory.EnumerateFileSystemEntries(root).Take(32).Append(root))
+            {
+                var name = Path.GetFileName(path);
+                int index = name.IndexOfAny("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ".ToCharArray());
+                if (index < 0) continue;
+                char letter = name[index];
+                char alternate = char.IsUpper(letter) ? char.ToLowerInvariant(letter) : char.ToUpperInvariant(letter);
+                var other = Path.Combine(Path.GetDirectoryName(path)!, name[..index] + alternate + name[(index + 1)..]);
+                if (Attributes(other) is null) { fallback = StringComparer.Ordinal; break; }
+                var identity = Identity(path);
+                if (identity is not null)
+                {
+                    fallback = identity == Identity(other) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+                    break;
+                }
+            }
+        }
+        catch (Exception ex) when (Recoverable(ex)) { }
+        comparers[root] = fallback;
+        return fallback;
+    }
+
+    internal bool Within(string root, string path)
+    {
         var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
-        return path.Length > prefix.Length && PathComparer.Equals(path[..prefix.Length], prefix);
+        if (string.Equals(root, path, StringComparison.Ordinal) || path.StartsWith(prefix, StringComparison.Ordinal)) return true;
+        var comparer = ComparerFor(root);
+        if (!comparer.Equals(root, path) && !(path.Length > prefix.Length && comparer.Equals(path[..prefix.Length], prefix))) return false;
+        // Never mistake distinct case-sensitive sibling roots for the selected directory.
+        var identity = Identity(root);
+        return identity is not null && identity == Identity(path[..root.Length]);
     }
 
     internal FileAttributes? Attributes(string path)
@@ -30,7 +65,7 @@ internal sealed class ImportFileOperations(IFileSystem fs)
         {
             if (Attributes(current) is FileAttributes attributes && attributes.HasFlag(FileAttributes.ReparsePoint))
                 throw new IOException("Symbolic link or reparse point: " + current);
-            if (PathComparer.Equals(root, current)) break;
+            if (current.Length == root.Length && Within(root, current)) break;
             current = Path.GetDirectoryName(current) ?? throw new IOException("Path has no parent.");
         }
     }
@@ -39,7 +74,7 @@ internal sealed class ImportFileOperations(IFileSystem fs)
     {
         var info = fs.FileInfo.New(path);
         if (!info.Exists) throw new FileNotFoundException("File not found.", path);
-        return new(info.Length, info.LastWriteTimeUtc, info.CreationTimeUtc);
+        return new(info.Length, info.LastWriteTimeUtc, info.CreationTimeUtc, Identity(path));
     }
 
     internal bool Identical(string a, string b, CancellationToken token)

@@ -5,7 +5,7 @@ namespace PhotoSorterEngine;
 
 public enum ImportMode { Copy, Move }
 public enum ImportAction { Copy, Move, AlreadyInPlace, SkipIdentical, RemoveDuplicateSource, Skip, Error }
-public enum ImportReason { Organize, AlreadyInPlace, NameConflictResolved, IdenticalContent, NoDate, FileReadFailed, InvalidPath, PlanningError }
+public enum ImportReason { Organize, AlreadyInPlace, NameConflictResolved, IdenticalContent, SameFile, NoDate, FileReadFailed, InvalidPath, PlanningError }
 public enum ImportPhase { Discovery, Metadata, Planning, Execution }
 public enum ImportStatus { Copied, Moved, AlreadyInPlace, SkippedIdentical, DuplicateRemoved, Skipped, RequiresReplanning, Error, PartialSuccess, Cancelled }
 public enum ImportDiagnosticCode { DiscoveryFailed, InvalidPath, FileReadFailed, NoDate, Metadata, PlanningFailed, StalePlan, ExecutionFailed, SidecarFailed, Cancelled }
@@ -42,15 +42,17 @@ public sealed class ImportOptions
         MediaType == other.MediaType && SidecarExtensions.SequenceEqual(other.SidecarExtensions);
 }
 
-public sealed record FileSnapshot(long Length, DateTime LastWriteUtc, DateTime CreationUtc);
+public sealed record FileSnapshot(long Length, DateTime LastWriteUtc, DateTime CreationUtc, string? Identity = null);
 public sealed record ImportDiagnostic(ImportPhase Phase, ImportDiagnosticCode Code, string Message,
     int? ItemId = null, string? Source = null, string? Destination = null, bool IsError = true);
+public sealed record ConflictSnapshot(string Path, bool IsDirectory, FileSnapshot? File, string? Identity);
 public sealed record SidecarPlan(string Path, FileSnapshot Snapshot);
 public sealed record ImportItem(int Id, string Source, string? InitialDestination, string? Destination,
     MediaType MediaType, ImportAction Action, ImportReason Reason, MediaDateAnalysis? DateAnalysis,
     FileSnapshot? SourceSnapshot, FileSnapshot? DestinationSnapshot, int? DependsOn,
     ImmutableArray<SidecarPlan> Sidecars, ImmutableArray<ImportDiagnostic> Diagnostics)
 {
+    public ConflictSnapshot? ExistingConflict { get; init; }
     public long? Size => SourceSnapshot?.Length;
     public bool NameConflictResolved => Reason == ImportReason.NameConflictResolved;
 }
@@ -61,12 +63,17 @@ public sealed class ImportPlan
     public DateTimeOffset CreatedAt { get; } = DateTimeOffset.UtcNow;
     public ImportOptions Options { get; }
     public ImmutableArray<ImportItem> Items { get; }
+    internal string? SourceRootIdentity { get; }
+    internal string? DestinationRootIdentity { get; }
     public ImmutableArray<ImportDiagnostic> Diagnostics { get; }
     public ImmutableDictionary<ImportAction, int> Statistics { get; }
     public ImmutableDictionary<string, int> DestinationFolders { get; }
-    internal ImportPlan(ImportOptions options, IEnumerable<ImportItem> items, IEnumerable<ImportDiagnostic> diagnostics)
+    internal ImportPlan(ImportOptions options, IEnumerable<ImportItem> items, IEnumerable<ImportDiagnostic> diagnostics,
+        string? sourceRootIdentity, string? destinationRootIdentity)
     {
         Options = options;
+        SourceRootIdentity = sourceRootIdentity;
+        DestinationRootIdentity = destinationRootIdentity;
         Items = items.ToImmutableArray();
         Diagnostics = diagnostics.Concat(Items.SelectMany(i => i.Diagnostics)).ToImmutableArray();
         Statistics = Items.GroupBy(i => i.Action).ToImmutableDictionary(g => g.Key, g => g.Count());

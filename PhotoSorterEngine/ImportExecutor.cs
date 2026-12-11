@@ -18,7 +18,7 @@ public sealed class ImportExecutor(IFileSystem fs)
         {
             var result = token.IsCancellationRequested
                 ? Result(item, ImportStatus.Cancelled)
-                : ExecuteItem(plan.Options, item, byId, token);
+                : ExecuteItem(plan, item, byId, token);
             results.Add(result);
             byId.Add(item.Id, result);
             if (result.Status is ImportStatus.Copied or ImportStatus.Moved or ImportStatus.DuplicateRemoved) successful++;
@@ -31,11 +31,12 @@ public sealed class ImportExecutor(IFileSystem fs)
         return new(plan.Id, token.IsCancellationRequested || results.Any(r => r.Status == ImportStatus.Cancelled), results);
     }
 
-    private ImportItemResult ExecuteItem(ImportOptions options, ImportItem item,
+    private ImportItemResult ExecuteItem(ImportPlan plan, ImportItem item,
         Dictionary<int, ImportItemResult> results, CancellationToken token)
     {
         if (item.Action == ImportAction.Error) return Result(item, ImportStatus.Error);
         if (item.Action == ImportAction.Skip) return Result(item, ImportStatus.Skipped);
+        var options = plan.Options;
         var sourceRemoved = false;
         var published = false;
         var sidecars = ImmutableArray.CreateBuilder<SidecarResult>();
@@ -43,11 +44,30 @@ public sealed class ImportExecutor(IFileSystem fs)
         {
             token.ThrowIfCancellationRequested();
             var target = item.Destination!;
+            CheckRoots(plan);
             io.EnsureSafe(options.SourceDirectory, item.Source);
             io.EnsureSafe(options.DestinationDirectory, target);
             CheckSnapshot(item.Source, item.SourceSnapshot);
-            if (item.Action == ImportAction.AlreadyInPlace) return Result(item, ImportStatus.AlreadyInPlace);
-            if (PathComparer.Equals(item.Source, target)) throw new StaleException("Source and destination are the same path.");
+            if (item.Action == ImportAction.AlreadyInPlace)
+            {
+                if (item.Reason == ImportReason.SameFile)
+                {
+                    CheckSnapshot(target, item.DestinationSnapshot);
+                    if (io.Identity(item.Source) is not string sourceId || sourceId != io.Identity(target))
+                        throw new StaleException("Paths no longer refer to the same file.");
+                }
+                return Result(item, ImportStatus.AlreadyInPlace);
+            }
+            if (string.Equals(item.Source, target, StringComparison.Ordinal))
+                throw new StaleException("Source and destination are the same path.");
+            if (item.ExistingConflict is { } conflict)
+            {
+                if (io.Attributes(conflict.Path) is not FileAttributes attributes ||
+                    attributes.HasFlag(FileAttributes.Directory) != conflict.IsDirectory ||
+                    conflict.Identity is not null && conflict.Identity != io.Identity(conflict.Path))
+                    throw new StaleException("Original name conflict changed: " + conflict.Path);
+                if (conflict.File is not null) CheckSnapshot(conflict.Path, conflict.File);
+            }
 
             if (item.Action is ImportAction.SkipIdentical or ImportAction.RemoveDuplicateSource)
             {
@@ -64,6 +84,8 @@ public sealed class ImportExecutor(IFileSystem fs)
                 io.EnsureSafe(options.SourceDirectory, item.Source);
                 io.EnsureSafe(options.DestinationDirectory, target);
                 CheckSnapshot(item.Source, item.SourceSnapshot);
+                EnsureDistinct(item.Source, target);
+                CheckRoots(plan);
                 fs.File.Delete(item.Source);
                 sourceRemoved = true;
                 return Result(item, ImportStatus.DuplicateRemoved, sourceRemoved: true);
@@ -76,6 +98,7 @@ public sealed class ImportExecutor(IFileSystem fs)
             }
             if (io.Attributes(target) != null) throw new StaleException("Destination is no longer free.");
             var directory = Path.GetDirectoryName(target)!;
+            CheckRoots(plan);
             fs.Directory.CreateDirectory(directory);
             io.EnsureSafe(options.DestinationDirectory, target);
             // Stage on destination volume, compare bytes, publish without replacement, then remove source.
@@ -103,6 +126,7 @@ public sealed class ImportExecutor(IFileSystem fs)
                 token.ThrowIfCancellationRequested();
                 io.EnsureSafe(options.DestinationDirectory, target);
                 if (io.Attributes(target) != null) throw new StaleException("Destination appeared during copy.");
+                CheckRoots(plan);
                 fs.File.Move(temp, target, overwrite: false);
                 ownsTemp = false;
                 published = true;
@@ -119,6 +143,8 @@ public sealed class ImportExecutor(IFileSystem fs)
             CheckSnapshot(item.Source, item.SourceSnapshot);
             if (!io.Identical(item.Source, target, token)) throw new StaleException("Published file no longer matches source.");
             token.ThrowIfCancellationRequested();
+            EnsureDistinct(item.Source, target);
+            CheckRoots(plan);
             fs.File.Delete(item.Source);
             sourceRemoved = true;
             foreach (var sidecar in item.Sidecars)
@@ -126,6 +152,7 @@ public sealed class ImportExecutor(IFileSystem fs)
                 if (token.IsCancellationRequested) break;
                 try
                 {
+                    CheckRoots(plan);
                     io.EnsureSafe(options.SourceDirectory, sidecar.Path);
                     CheckSnapshot(sidecar.Path, sidecar.Snapshot);
                     fs.File.Delete(sidecar.Path);
@@ -154,6 +181,25 @@ public sealed class ImportExecutor(IFileSystem fs)
         }
     }
 
+    private void CheckRoots(ImportPlan plan)
+    {
+        var options = plan.Options;
+        if (!fs.Directory.Exists(options.SourceDirectory) || !fs.Directory.Exists(options.DestinationDirectory) ||
+            plan.SourceRootIdentity is not null && plan.SourceRootIdentity != io.Identity(options.SourceDirectory) ||
+            plan.DestinationRootIdentity is not null && plan.DestinationRootIdentity != io.Identity(options.DestinationDirectory))
+            throw new StaleException("Selected source or destination root changed.");
+        io.EnsureSafe(options.SourceDirectory, options.SourceDirectory);
+        io.EnsureSafe(options.DestinationDirectory, options.DestinationDirectory);
+    }
+
+    private void EnsureDistinct(string source, string target)
+    {
+        var left = io.Identity(source);
+        var right = io.Identity(target);
+        if (left is null || right is null || left == right)
+            throw new StaleException("Cannot prove source and destination are distinct files; source preserved.");
+    }
+
     private void CheckSnapshot(string path, FileSnapshot? expected)
     {
         if (expected is null || !fs.File.Exists(path) || io.Snapshot(path) != expected)
@@ -165,7 +211,7 @@ public sealed class ImportExecutor(IFileSystem fs)
         bool published = false, ImmutableArray<SidecarResult> sidecars = default, ImportDiagnostic? diagnostic = null)
     {
         if (sidecars.IsDefault) sidecars = [];
-        var completed = sidecars.Select(s => s.Path).ToHashSet(PathComparer);
+        var completed = sidecars.Select(s => s.Path).ToHashSet(StringComparer.Ordinal);
         sidecars = sidecars.AddRange(item.Sidecars.Where(s => !completed.Contains(s.Path)).Select(s => new SidecarResult(s.Path, false, null)));
         var diagnostics = item.Diagnostics.AddRange(sidecars.Select(s => s.Diagnostic).OfType<ImportDiagnostic>());
         if (diagnostic is not null) diagnostics = diagnostics.Add(diagnostic);

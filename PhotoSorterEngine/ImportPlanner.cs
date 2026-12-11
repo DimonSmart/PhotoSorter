@@ -19,8 +19,12 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
         if (!fs.Directory.Exists(options.SourceDirectory)) throw new DirectoryNotFoundException(options.SourceDirectory);
         if (!fs.Directory.Exists(options.DestinationDirectory)) throw new DirectoryNotFoundException(options.DestinationDirectory);
         var diagnostics = new List<ImportDiagnostic>();
+        var sourceRootIdentity = io.Identity(options.SourceDirectory);
+        var destinationRootIdentity = io.Identity(options.DestinationDirectory);
+        var targetComparer = io.ComparerFor(options.DestinationDirectory);
+        var sourceComparer = io.ComparerFor(options.SourceDirectory);
         var paths = Discover(options, diagnostics, progress, token);
-        var sources = paths.ToHashSet(PathComparer);
+        var sources = paths.ToHashSet(targetComparer);
         var items = new List<ImportItem>(paths.Count);
         foreach (var path in paths)
         {
@@ -66,10 +70,10 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
 
         // Existing sources are reserved even when they will move: no operation may overwrite them
         // or rely on their continued existence unless they are already in place.
-        var stationary = items.Where(i => i.Action == ImportAction.AlreadyInPlace).Select(i => i.Source).ToHashSet(PathComparer);
-        var reservations = new Dictionary<string, ImportItem>(PathComparer);
-        var reservedDirectories = new HashSet<string>(PathComparer);
-        var nextSuffix = new Dictionary<string, int>(PathComparer);
+        var stationary = items.Where(i => i.Action == ImportAction.AlreadyInPlace).Select(i => i.Source).ToHashSet(targetComparer);
+        var reservations = new Dictionary<string, ImportItem>(targetComparer);
+        var reservedDirectories = new HashSet<string>(targetComparer);
+        var nextSuffix = new Dictionary<string, int>(targetComparer);
         for (var index = 0; index < items.Count; index++)
         {
             token.ThrowIfCancellationRequested();
@@ -80,7 +84,15 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
                 {
                     var initial = item.InitialDestination!;
                     var target = initial;
-                    if (reservations.TryGetValue(target, out var producer) &&
+                    var sourceIdentity = item.SourceSnapshot?.Identity;
+                    var initialAttributes = io.Attributes(initial);
+                    var initialIdentity = initialAttributes is null ? null : io.Identity(initial);
+                    if (sourceIdentity is not null && sourceIdentity == initialIdentity)
+                    {
+                        item = item with { Action = ImportAction.AlreadyInPlace, Reason = ImportReason.SameFile,
+                            DestinationSnapshot = io.Snapshot(initial) };
+                    }
+                    else if (reservations.TryGetValue(target, out var producer) &&
                         io.Identical(item.Source, producer.Source, token))
                     {
                         item = Duplicate(item, options, target, null, producer.Id);
@@ -89,7 +101,10 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
                         io.Attributes(target) is FileAttributes attrs && !attrs.HasFlag(FileAttributes.Directory) &&
                         io.Identical(item.Source, target, token))
                     {
-                        item = Duplicate(item, options, target, io.Snapshot(target), null);
+                        var snapshot = io.Snapshot(target);
+                        if (options.Mode == ImportMode.Move && (sourceIdentity is null || snapshot.Identity is null))
+                            throw new IOException("Cannot establish that duplicate paths refer to distinct files; source preserved.");
+                        item = Duplicate(item, options, target, snapshot, null);
                     }
                     else
                     {
@@ -105,16 +120,21 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
                                     Path.GetFileNameWithoutExtension(initial) + "_" + suffix++ + Path.GetExtension(initial));
                             } while (Occupied(target));
                             nextSuffix[initial] = suffix;
-                            item = item with { Destination = target, Reason = ImportReason.NameConflictResolved };
+                            var existing = !sources.Contains(initial) || stationary.Contains(initial);
+                            var conflict = existing && initialAttributes is FileAttributes attributes
+                                ? new ConflictSnapshot(initial, attributes.HasFlag(FileAttributes.Directory),
+                                    attributes.HasFlag(FileAttributes.Directory) ? null : io.Snapshot(initial), initialIdentity)
+                                : null;
+                            item = item with { Destination = target, Reason = ImportReason.NameConflictResolved, ExistingConflict = conflict };
                         }
                         io.EnsureSafe(options.DestinationDirectory, target);
                         var dir = Path.GetDirectoryName(target)!;
-                        while (Within(options.DestinationDirectory, dir))
+                        while (io.Within(options.DestinationDirectory, dir))
                         {
                             if (reservations.ContainsKey(dir) || (io.Attributes(dir) is FileAttributes da && !da.HasFlag(FileAttributes.Directory)))
                                 throw new IOException("Destination parent is occupied: " + dir);
                             reservedDirectories.Add(dir);
-                            if (PathComparer.Equals(dir, options.DestinationDirectory)) break;
+                            if (string.Equals(dir, options.DestinationDirectory, StringComparison.Ordinal)) break;
                             dir = Path.GetDirectoryName(dir)!;
                         }
                         reservations.Add(target, item);
@@ -129,10 +149,10 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             progress?.Report(new(ImportPhase.Planning, paths.Count, paths.Count, index + 1, 0, 0, 0, 0, item.Source));
         }
 
-        var protectedPaths = items.Select(i => i.Destination).OfType<string>().Concat(paths).ToHashSet(PathComparer);
-        var assigned = new HashSet<string>(PathComparer);
+        var protectedPaths = items.Select(i => i.Destination).OfType<string>().Concat(paths).ToHashSet(targetComparer);
+        var assigned = new HashSet<string>(StringComparer.Ordinal);
         var extensions = options.SidecarExtensions.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var sidecarDirectories = new Dictionary<string, ILookup<string, string>>(PathComparer);
+        var sidecarDirectories = new Dictionary<string, ILookup<string, string>>(StringComparer.Ordinal);
         for (var index = 0; index < items.Count && options.Mode == ImportMode.Move && extensions.Count > 0; index++)
         {
             token.ThrowIfCancellationRequested();
@@ -145,7 +165,7 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
                 {
                     siblings = fs.Directory.EnumerateFiles(directory)
                         .Where(p => extensions.Contains(Path.GetExtension(p)))
-                        .Order(StringComparer.Ordinal).ToLookup(p => Path.GetFileNameWithoutExtension(p), PathComparer);
+                        .Order(StringComparer.Ordinal).ToLookup(p => Path.GetFileNameWithoutExtension(p), sourceComparer);
                     sidecarDirectories.Add(directory, siblings);
                 }
                 var sidecars = ImmutableArray.CreateBuilder<SidecarPlan>();
@@ -165,7 +185,7 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             }
         }
         token.ThrowIfCancellationRequested();
-        return new ImportPlan(options, items, diagnostics);
+        return new ImportPlan(options, items, diagnostics, sourceRootIdentity, destinationRootIdentity);
     }
 
     private List<string> Discover(ImportOptions options, List<ImportDiagnostic> diagnostics,
@@ -173,14 +193,18 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
     {
         var pending = new Stack<string>();
         pending.Push(options.SourceDirectory);
-        var paths = new HashSet<string>(PathComparer);
+        var paths = new HashSet<string>(StringComparer.Ordinal);
         var extensions = GetFileExtensions(options.MediaType).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        bool nested = !PathComparer.Equals(options.SourceDirectory, options.DestinationDirectory) &&
-            Within(options.SourceDirectory, options.DestinationDirectory);
+        var sourceIdentity = io.Identity(options.SourceDirectory);
+        var targetIdentity = io.Identity(options.DestinationDirectory);
+        bool sameRoot = options.SourceDirectory == options.DestinationDirectory ||
+            (sourceIdentity is not null && sourceIdentity == targetIdentity);
+        bool nested = !sameRoot && io.Within(options.SourceDirectory, options.DestinationDirectory);
         while (pending.TryPop(out var dir))
         {
             token.ThrowIfCancellationRequested();
-            if (nested && Within(options.DestinationDirectory, dir)) continue;
+            if (!sameRoot && (nested && io.Within(options.DestinationDirectory, dir) ||
+                targetIdentity is not null && targetIdentity == io.Identity(dir))) continue;
             try
             {
                 io.EnsureSafe(options.SourceDirectory, dir);
@@ -220,7 +244,8 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
     {
         var normalized = pattern.Replace('\\', '/');
         if (normalized.StartsWith('/') || normalized.Contains(':') ||
-            normalized.Split('/').Any(s => s == ".."))
+            normalized.Split('/').Any(s => s == ".." ||
+                (OperatingSystem.IsWindows() && s.Length > 0 && (s.EndsWith('.') || s.EndsWith(' ')))))
             throw new ArgumentException("Folder pattern must be relative and cannot contain parent traversal.");
     }
 
@@ -234,23 +259,26 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
 
     private bool AlreadyInPlace(ImportOptions options, string source, DateOnly day)
     {
-        if (!Within(options.DestinationDirectory, source)) return false;
+        if (!io.Within(options.DestinationDirectory, source)) return false;
         foreach (var offset in new[] { 0, -1, 1 })
         {
             var number = day.DayNumber + offset;
             if (number < DateOnly.MinValue.DayNumber || number > DateOnly.MaxValue.DayNumber) continue;
             var pattern = renamer.Rename(source, DateOnly.FromDayNumber(number).ToDateTime(TimeOnly.MinValue),
                 options.DestinationDirectory, options.NamePattern);
-            var relative = Path.GetRelativePath(options.DestinationDirectory, Path.GetDirectoryName(pattern)!);
+            var relative = RelativeDirectory(options.DestinationDirectory, Path.GetDirectoryName(pattern)!);
             var parts = Regex.Split(relative, "%Comment%", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             var wildcard = "[^" + Regex.Escape(Path.DirectorySeparatorChar.ToString()) + "]*";
             var expression = "\\A" + string.Join(wildcard, parts.Select(Regex.Escape)) + "\\z";
-            var actual = Path.GetRelativePath(options.DestinationDirectory, Path.GetDirectoryName(source)!);
+            var actual = RelativeDirectory(options.DestinationDirectory, Path.GetDirectoryName(source)!);
             if (Regex.IsMatch(actual, expression, RegexOptions.CultureInvariant |
-                (PathComparer == StringComparer.OrdinalIgnoreCase ? RegexOptions.IgnoreCase : RegexOptions.None))) return true;
+                (io.ComparerFor(options.DestinationDirectory) == StringComparer.OrdinalIgnoreCase ? RegexOptions.IgnoreCase : RegexOptions.None))) return true;
         }
         return false;
     }
+
+    private static string RelativeDirectory(string root, string path) =>
+        path.Length == root.Length ? "." : path[root.Length..].TrimStart(Path.DirectorySeparatorChar);
 
     private static ImportItem Duplicate(ImportItem item, ImportOptions options, string target, FileSnapshot? snapshot, int? dependency) =>
         item with { Destination = target, DestinationSnapshot = snapshot, DependsOn = dependency,
