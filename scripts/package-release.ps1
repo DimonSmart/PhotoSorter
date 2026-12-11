@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('win-x64','linux-x64','osx-arm64','osx-x64')][string]$Rid,
+    [Parameter(Mandatory)][ValidateSet('win-x64','linux-x64','osx-arm64')][string]$Rid,
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$')][string]$Version
 )
 $ErrorActionPreference = 'Stop'

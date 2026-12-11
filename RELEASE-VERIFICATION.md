@@ -3,7 +3,7 @@ Verify the exact commit/tag; passing results from earlier revisions are not a su
  
 | # | Acceptance check | Evidence required |
 |---|---|---|
-| 1 | Clean solution build on Windows, Linux and macOS | CI matrix |
+| 1 | Clean solution build on Windows x64, Linux x64 and macOS arm64 | CI matrix |
 | 2 | Engine and Workbench tests | TRX results |
 | 3 | Native folder pickers | Windows automated smoke; macOS/Linux interactive check |
 | 4 | Preview does not modify data | Engine and CLI tests |
@@ -20,7 +20,7 @@ Verify the exact commit/tag; passing results from earlier revisions are not a su
 | 15 | Legacy UI removed | Solution and repository inventory |
 | 16 | Clean system binaries | Extracted package smoke and clean OS without .NET SDK |
 | 17 | Documentation and licenses | README, building guide, notices, owner-selected LICENSE |
-| 18 | Release assets | Four GUI + four CLI archives, SHA-256, audit, generated notes |
+| 18 | Release assets | Three GUI + three CLI archives, SHA-256, audit, generated notes |
 
 ## Manual verification (do not mark passed without evidence)
 - Back up disposable media. Import from USB in Copy and Move modes; disconnect during a sufficiently large copy, reconnect and inspect source, destination and incomplete files. Repeat with another drive without restarting the application.

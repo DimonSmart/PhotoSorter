@@ -4,7 +4,7 @@ Install a stable .NET 10 SDK (see global.json), PowerShell 7, Git and the native
 
 - Windows x64: MSYS2 UCRT64, mingw-w64-ucrt-x86_64-gcc, make, curl, openssl, tar, xz.
 - Linux x64 (Ubuntu 24.04 CI baseline): C compiler, make, curl, openssl, tar, xz. Desktop smoke additionally uses xvfb, libx11-6, libxext6, libxi6, libxrandr2, libxcursor1, libgl1, libfontconfig1, dbus-x11, xdotool, scrot and imagemagick.
-- macOS arm64 or x64: Xcode command line tools, make, curl, openssl, tar, xz and a graphical login session for desktop verification. Build natively for the intended architecture.
+- macOS arm64 (Apple Silicon only): Xcode command line tools, make, curl, openssl, tar, xz and a graphical login session for desktop verification. Build natively for the intended architecture.
 
 From the repository root, use Bash (UCRT64 on Windows):
 
@@ -25,6 +25,6 @@ dotnet run --project PhotoSorter.CLI -- --PhotoSorter:Action=Help
 
 Run `pwsh -File scripts/cli-smoke.ps1` and `pwsh -File scripts/uno-smoke.ps1 -CheckVirtualization` in the repository root. On headless Linux prefix the latter with `xvfb-run -a dbus-run-session --`. Windows additionally supports -CheckPicker and -ExpectedTheme. The Linux limited-volume test requires a disposable tmpfs and sudo: `bash scripts/limited-volume-test.sh`.
 
-For a native release candidate use `pwsh -File scripts/package-release.ps1 -Rid <win-x64|osx-arm64|osx-x64|linux-x64> -Version 0.0.0-test`. It publishes self-contained archives, extracts and tests them outside the build output, and generates checksums and dependency inventory in artifacts/release and TestResults. CI covers all four architectures; a manual Release workflow dispatch builds test packages without publishing. A v* version tag triggers publication only if the release gates pass. No signing or notarization is configured; do not claim signed distribution.
+For a native release candidate use `pwsh -File scripts/package-release.ps1 -Rid <win-x64|osx-arm64|linux-x64> -Version 0.0.0-test`. It publishes self-contained archives, extracts and tests them outside the build output, and generates checksums and dependency inventory in artifacts/release and TestResults. CI covers all three supported targets; a manual Release workflow dispatch builds test packages without publishing. A v* version tag triggers publication only if the release gates pass. No signing or notarization is configured; do not claim signed distribution.
 
 See the Release readiness PR and CI artifacts for measured performance and verification results. Actual camera RAW/HEIC samples, removable devices, interruption and clean-machine verification require appropriate test environments.

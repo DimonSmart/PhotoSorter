@@ -11,8 +11,10 @@ See [GitHub Releases](https://github.com/DimonSmart/PhotoSorter/releases) for ve
 | OS | Architecture | Archive |
 | --- | --- | --- |
 | Windows | x64 | ZIP |
-| macOS | Apple Silicon (arm64), Intel (x64) | ZIP; GUI contains an app bundle |
+| macOS | Apple Silicon (arm64) | ZIP; GUI contains an app bundle |
 | Linux | x64 | tar.gz |
+
+Intel-based Macs are not supported.
 
 Packages are designed to include .NET and FFmpeg; the Linux GUI needs a graphical desktop and system libraries listed in [BUILDING.md](BUILDING.md). Extract the entire archive, not just the executable. Verify the SHA-256 using the accompanying checksum file. Release readiness is tracked by CI; the presence of a target in the table does not certify a successful build. Packages are unsigned unless a release explicitly says otherwise; follow your OS's normal security prompts and policies.
 

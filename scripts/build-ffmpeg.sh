@@ -7,7 +7,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 case "$(uname -s):$(uname -m)" in
   Linux:x86_64) rid=linux-x64; extra=(); suffix="" ;;
   Darwin:arm64) rid=osx-arm64; extra=(); suffix="" ;;
-  Darwin:x86_64) rid=osx-x64; extra=(); suffix="" ;;
+  Darwin:x86_64) echo "Intel macOS is not a supported PhotoSorter target" >&2; exit 1 ;;
   MINGW*:x86_64|MSYS*:x86_64) rid=win-x64; extra=(--disable-pthreads --enable-w32threads --extra-ldflags=-static-libgcc); suffix=".exe" ;;
   *) echo "Unsupported native FFmpeg build host" >&2; exit 1 ;;
 esac
