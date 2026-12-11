@@ -231,6 +231,20 @@ public sealed partial class WorkbenchPage : Page
         catch (Exception ex) { PickerError.Text = ex.Message; }
     }
 
+    private async void OpenAbout(object sender, RoutedEventArgs e)
+    {
+        var version = typeof(App).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion.Split('+')[0] ?? "Unknown";
+        var dialog = new ContentDialog
+        {
+            Title = "About PhotoSorter",
+            Content = $"PhotoSorter {version}\nOrganize photos and videos by capture date.\nPreview Workbench · Uno Platform\nhttps://github.com/DimonSmart/PhotoSorter",
+            CloseButtonText = "Close",
+            XamlRoot = XamlRoot
+        };
+        await dialog.ShowAsync();
+    }
+
     private async void OpenSettings(object sender, RoutedEventArgs e)
     {
         var culture = new TextBox { Header = "Culture (e.g. en-US)", Text = vm.Settings.Culture };

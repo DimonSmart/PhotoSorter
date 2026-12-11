@@ -42,6 +42,7 @@
                     <CheckBox x:Name="FallbackBox" IsEnabled="{Binding CanEditConfiguration}" Content="File creation fallback" Checked="ConfigurationChanged" Unchecked="ConfigurationChanged"/>
                     <CheckBox x:Name="PreviewBox" IsEnabled="{Binding CanEditConfiguration}" Content="Preview" Checked="ConfigurationChanged" Unchecked="ConfigurationChanged"/>
                     <Button Content="Analyze" Command="{Binding AnalyzeCommand}"/>
+                    <Button Content="About" Click="OpenAbout"/>
                 </StackPanel>
                 <TextBlock Text="{Binding Validation}" TextWrapping="Wrap" FontSize="12"/>
                 <TextBlock x:Name="PickerError" TextWrapping="Wrap" FontSize="12"/>

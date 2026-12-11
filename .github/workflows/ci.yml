@@ -69,6 +69,9 @@ jobs:
           }
       - name: Engine tests
         run: dotnet test PhotoSorterEngineTests/PhotoSorterEngineTests.csproj -c Release --no-build --logger "trx;LogFileName=engine.trx" --results-directory TestResults
+      - name: Real disk-full and cross-volume regression
+        if: runner.os == 'Linux'
+        run: bash scripts/limited-volume-test.sh
       - name: Workbench tests
         run: dotnet test PhotoSorter.UI.Tests/PhotoSorter.UI.Tests.csproj -c Release --no-build --logger "trx;LogFileName=workbench.trx" --results-directory TestResults
       - name: Install Linux GUI dependencies

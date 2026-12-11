@@ -595,4 +595,102 @@ public sealed class ImportPlanTests(ITestOutputHelper output) : IDisposable
     }
 
     public void Dispose() => root.Delete(true);
+    [Theory]
+    [InlineData("No space left on device")]
+    [InlineData("Device disconnected")]
+    public void DestinationWriteFailureDoesNotRemoveOriginal(string error)
+    {
+        var source = Put(Source, "a.jpg");
+        var plan = Plan();
+        var faulty = ForwardingProxy<IFile>.Wrap(fs.File, (method, args) =>
+        {
+            if (method.Name == "Open" && args?[0] is string name && Path.GetFileName(name).StartsWith(".photosorter-"))
+                throw new IOException(error);
+            return (false, null);
+        });
+        var wrapper = ForwardingProxy<IFileSystem>.Wrap(fs, (method, args) =>
+            method.Name == "get_File" ? (true, faulty) : (false, null));
+        var result = new ImportExecutor(wrapper, new PhysicalFileIdentityProvider()).Execute(plan);
+        Assert.Equal(ImportStatus.Error, Assert.Single(result.Items).Status);
+        Assert.Equal("original", File.ReadAllText(source));
+        Assert.False(File.Exists(Target("a.jpg")));
+    }
+
+    [Fact]
+    public void SourceDeleteFailureIsPartialSuccessWithBothCopiesIntact()
+    {
+        var source = Put(Source, "a.jpg");
+        var plan = Plan();
+        var faulty = ForwardingProxy<IFile>.Wrap(fs.File, (method, args) =>
+        {
+            if (method.Name == "Delete" && Equals(args?[0], source)) throw new IOException("Source read only");
+            return (false, null);
+        });
+        var wrapper = ForwardingProxy<IFileSystem>.Wrap(fs, (method, args) =>
+            method.Name == "get_File" ? (true, faulty) : (false, null));
+        var item = Assert.Single(new ImportExecutor(wrapper, new PhysicalFileIdentityProvider()).Execute(plan).Items);
+        Assert.Equal(ImportStatus.PartialSuccess, item.Status);
+        Assert.False(item.SourceRemoved);
+        Assert.Equal(File.ReadAllText(source), File.ReadAllText(Target("a.jpg")));
+    }
+
+    [Fact]
+    public void CancellationWhenTemporaryFileIsOpenedDoesNotPublish()
+    {
+        var source = Put(Source, "a.jpg");
+        var plan = Plan();
+        using var cts = new CancellationTokenSource();
+        var faulty = ForwardingProxy<IFile>.Wrap(fs.File, (method, args) =>
+        {
+            if (method.Name == "Open" && args?[0] is string name && Path.GetFileName(name).StartsWith(".photosorter-"))
+                cts.Cancel();
+            return (false, null);
+        });
+        var wrapper = ForwardingProxy<IFileSystem>.Wrap(fs, (method, args) =>
+            method.Name == "get_File" ? (true, faulty) : (false, null));
+        var result = new ImportExecutor(wrapper, new PhysicalFileIdentityProvider()).Execute(plan, token: cts.Token);
+        Assert.Equal(ImportStatus.Cancelled, Assert.Single(result.Items).Status);
+        Assert.Equal("original", File.ReadAllText(source));
+        Assert.Empty(Directory.GetFiles(Destination, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void UnknownTemporaryFilesAreNeverRemoved()
+    {
+        var unknown = Put(Destination, ".photosorter-previous-crash.tmp", "do not remove");
+        Put(Source, "a.jpg");
+        var plan = Plan();
+        Assert.Equal(ImportStatus.Moved, Assert.Single(Execute(plan).Items).Status);
+        Assert.Equal("do not remove", File.ReadAllText(unknown));
+    }
+
+    [Fact]
+    public void RealLimitedVolumeAndCrossVolumeMove()
+    {
+        var volume = Environment.GetEnvironmentVariable("PHOTOSORTER_TEST_LIMITED_VOLUME");
+        if (string.IsNullOrEmpty(volume)) Assert.Skip("Requires a disposable 1 MiB test filesystem.");
+        var destination = Directory.CreateDirectory(Path.Combine(volume!, Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            var source = Path.Combine(Source, "large.jpg");
+            var bytes = new byte[2 * 1024 * 1024];
+            new Random(42).NextBytes(bytes);
+            File.WriteAllBytes(source, bytes);
+            var plan = Plan(Options(destination: destination));
+            var failed = Assert.Single(Execute(plan).Items);
+            Assert.Equal(ImportStatus.Error, failed.Status);
+            Assert.Equal(bytes, File.ReadAllBytes(source));
+            Assert.Empty(Directory.GetFiles(destination, "*", SearchOption.AllDirectories));
+            File.Delete(source);
+
+            var small = Put(Source, "small.jpg");
+            var stamp = File.GetLastWriteTimeUtc(small);
+            var move = Assert.Single(Execute(Plan(Options(destination: destination))).Items);
+            Assert.Equal(ImportStatus.Moved, move.Status);
+            Assert.False(File.Exists(small));
+            Assert.Equal("original", File.ReadAllText(move.Destination!));
+            Assert.Equal(stamp, File.GetLastWriteTimeUtc(move.Destination!));
+        }
+        finally { Directory.Delete(destination, true); }
+    }
 }
