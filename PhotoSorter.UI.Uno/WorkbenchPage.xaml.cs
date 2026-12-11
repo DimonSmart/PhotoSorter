@@ -121,7 +121,12 @@ public sealed partial class WorkbenchPage : Page
                 DetailsPivot.SelectedIndex = 1;
                 await Task.Delay(1000);
                 File.WriteAllText(virtualizationMarker, $"{tableCount} {realized} {vm.State} {lastRealized} {gridRealized}");
-                await SmokeImportAsync(virtualizationMarker + ".import");
+                try { await SmokeImportAsync(virtualizationMarker + ".import"); }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine(ex);
+                    File.WriteAllText(virtualizationMarker + ".import", "ERROR: " + ex);
+                }
             }
             var pickerMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_PICKER_MARKER");
             if (!string.IsNullOrEmpty(pickerMarker))
@@ -138,6 +143,8 @@ public sealed partial class WorkbenchPage : Page
 
     private async Task SmokeImportAsync(string marker)
     {
+        void Trace(string message) => File.AppendAllText(marker + ".trace", message + Environment.NewLine);
+        Trace("Starting import smoke");
         var root = Path.GetDirectoryName(marker)!;
         var fixture = vm.CurrentPlan!.Items[0].Source;
         var source = Path.Combine(root, "import-source");
@@ -152,11 +159,18 @@ public sealed partial class WorkbenchPage : Page
         DestinationBox.Text = copyDestination;
         ModeBox.SelectedItem = ImportMode.Copy;
         PreviewBox.IsChecked = true;
+        ConfigurationChanged(this, new RoutedEventArgs());
+        Trace($"Copy settings: {vm.Settings.Source} -> {vm.Settings.Destination}; {vm.Settings.Mode}");
         await vm.AnalyzeAsync();
+        await Task.Delay(150);
+        Trace($"Copy analyzed: {vm.State}, {vm.CurrentPlan?.Items.Length}, CanExecute={vm.CanExecute}, button={ExecuteButton.IsEnabled}; {vm.Message}");
         if (!ExecuteButton.IsEnabled || vm.CurrentPlan == null)
             throw new InvalidOperationException("Preview execution button unavailable.");
         var copyPlan = vm.CurrentPlan;
+        Trace("Executing Copy");
         await vm.ExecuteCommand.ExecuteAsync(null);
+        await Task.Delay(150);
+        Trace($"Copy executed: {vm.State}, {vm.Summary}, {vm.Message}");
         var copy = vm.LastResult?.Items.Single();
         if (copy?.Status != ImportStatus.Copied || !File.Exists(photo) || !File.Exists(copy.Destination) ||
             vm.LastResult!.PlanId != copyPlan.Id || ExecuteButton.IsEnabled || FolderHeader.Text != "Result categories")
@@ -164,8 +178,14 @@ public sealed partial class WorkbenchPage : Page
         vm.NextImport();
         DestinationBox.Text = moveDestination;
         ModeBox.SelectedItem = ImportMode.Move;
+        ConfigurationChanged(this, new RoutedEventArgs());
+        Trace($"Move settings: {vm.Settings.Source} -> {vm.Settings.Destination}; {vm.Settings.Mode}");
         await vm.AnalyzeAsync();
+        await Task.Delay(150);
+        Trace($"Move analyzed: {vm.State}, {vm.CurrentPlan?.Items.Length}; {vm.Message}");
         await vm.ExecuteCommand.ExecuteAsync(null);
+        await Task.Delay(150);
+        Trace($"Move executed: {vm.State}, {vm.Summary}, {vm.Message}");
         var move = vm.LastResult?.Items.Single();
         if (move?.Status != ImportStatus.Moved || File.Exists(photo) || !File.Exists(move.Destination))
             throw new InvalidOperationException("Uno Move result mismatch.");

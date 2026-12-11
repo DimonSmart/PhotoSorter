@@ -88,8 +88,8 @@ public sealed class ExecutionTests : IDisposable
     [Fact]
     public async Task EX07_EX14_ChangedTargetDoesNotBlockOtherFile()
     {
-        var source = Add();
-        Add("other.jpg");
+        var source = Add("a.jpg");
+        Add("b.jpg");
         var vm = Create();
         await vm.AnalyzeAsync();
         var target = vm.CurrentPlan!.Items.Single(i => i.Source == source).Destination!;
@@ -230,8 +230,8 @@ public sealed class ExecutionTests : IDisposable
     [Fact]
     public async Task EX13_PartialSuccessIsExplicit()
     {
-        var source = Add();
-        Add("second.jpg");
+        var source = Add("a.jpg");
+        Add("b.jpg");
         var sidecar = Path.ChangeExtension(source, ".xmp");
         File.WriteAllText(sidecar, "metadata");
         var fs = new FileSystem();
