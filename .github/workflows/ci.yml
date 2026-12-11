@@ -79,6 +79,10 @@ jobs:
           }
       - name: Engine tests
         run: dotnet test PhotoSorterEngineTests/PhotoSorterEngineTests.csproj -c Release --no-build --logger "trx;LogFileName=engine.trx" --results-directory TestResults
+      - name: Report planning benchmark
+        shell: pwsh
+        run: |
+          Select-String -Path TestResults/engine.trx -Pattern 'BENCHMARK files=' | ForEach-Object { $_.Line }
       - name: Verify test discovery
         shell: pwsh
         run: |

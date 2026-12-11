@@ -7,7 +7,7 @@ using Xunit;
 
 namespace PhotoSorterEngineTests;
 
-public sealed class ImportPlanTests : IDisposable
+public sealed class ImportPlanTests(ITestOutputHelper output) : IDisposable
 {
     private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("photosorter-plan-");
     private readonly FileSystem fs = new();
@@ -339,7 +339,7 @@ public sealed class ImportPlanTests : IDisposable
         sw.Restart();
         var real = new ImportPlanner(fs, measured, new Renamer()).Plan(options);
         sw.Stop();
-        Console.WriteLine($"BENCHMARK files={count} fake_ms={withoutMetadata:F1} real_ms={sw.Elapsed.TotalMilliseconds:F1} metadata_ms={measured.Elapsed.TotalMilliseconds:F1}");
+        output.WriteLine($"BENCHMARK files={count} fake_ms={withoutMetadata:F1} real_ms={sw.Elapsed.TotalMilliseconds:F1} metadata_ms={measured.Elapsed.TotalMilliseconds:F1}");
         Assert.Equal(count, fake.Items.Length);
         Assert.Equal(count, real.Items.Length);
         Assert.Equal(count, real.Statistics[ImportAction.Copy]);

@@ -52,8 +52,8 @@ internal sealed class ImportFileOperations(IFileSystem fs)
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            var n = left.ReadAtLeast(x, x.Length, throwIfEndOfStream: false);
-            var m = right.ReadAtLeast(y, y.Length, throwIfEndOfStream: false);
+            var n = left.ReadAtLeast(x, x.Length, false);
+            var m = right.ReadAtLeast(y, y.Length, false);
             if (n != m || !x.AsSpan(0, n).SequenceEqual(y.AsSpan(0, m))) return false;
             if (n == 0) return true;
         }
