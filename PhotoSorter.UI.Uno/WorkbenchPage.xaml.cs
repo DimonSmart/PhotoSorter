@@ -48,9 +48,10 @@ public sealed partial class WorkbenchPage : Page
             if (e.PropertyName == nameof(vm.Selected)) { SyncSelection(); UpdateDetails(); if (ViewerOverlay.Visibility == Visibility.Visible) UpdateViewer(); }
             if (e.PropertyName == nameof(vm.PreviewMessage)) UpdateNotice();
             if (e.PropertyName is nameof(vm.Progress) or nameof(vm.IsAnalyzing)) UpdateProgress();
+            if (e.PropertyName is nameof(vm.IsShowingResults) or nameof(vm.State)) UpdateResultMode();
         };
         initialized = true;
-        SyncFiles(); UpdateDetails(); UpdateNotice();
+        SyncFiles(); UpdateDetails(); UpdateNotice(); UpdateResultMode();
         Loaded += WorkbenchLoaded;
     }
 
@@ -120,6 +121,12 @@ public sealed partial class WorkbenchPage : Page
                 DetailsPivot.SelectedIndex = 1;
                 await Task.Delay(1000);
                 File.WriteAllText(virtualizationMarker, $"{tableCount} {realized} {vm.State} {lastRealized} {gridRealized}");
+                try { await SmokeImportAsync(virtualizationMarker + ".import"); }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine(ex);
+                    File.WriteAllText(virtualizationMarker + ".import", "ERROR: " + ex);
+                }
             }
             var pickerMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_PICKER_MARKER");
             if (!string.IsNullOrEmpty(pickerMarker))
@@ -134,9 +141,66 @@ public sealed partial class WorkbenchPage : Page
         });
     }
 
+    private async Task SmokeImportAsync(string marker)
+    {
+        void Trace(string message) => File.AppendAllText(marker + ".trace", message + Environment.NewLine);
+        Trace("Starting import smoke");
+        var root = Path.GetDirectoryName(marker)!;
+        var fixture = vm.CurrentPlan!.Items[0].Source;
+        var source = Path.Combine(root, "import-source");
+        var copyDestination = Path.Combine(root, "import-copy");
+        var moveDestination = Path.Combine(root, "import-move");
+        Directory.CreateDirectory(source);
+        Directory.CreateDirectory(copyDestination);
+        Directory.CreateDirectory(moveDestination);
+        var photo = Path.Combine(source, "photo.jpg");
+        File.Copy(fixture, photo);
+        SourceBox.Text = source;
+        DestinationBox.Text = copyDestination;
+        ModeBox.SelectedItem = ImportMode.Copy;
+        PreviewBox.IsChecked = true;
+        ConfigurationChanged(this, new RoutedEventArgs());
+        Trace($"Copy settings: {vm.Settings.Source} -> {vm.Settings.Destination}; {vm.Settings.Mode}");
+        await vm.AnalyzeAsync();
+        await Task.Delay(150);
+        Trace($"Copy analyzed: {vm.State}, {vm.CurrentPlan?.Items.Length}, CanExecute={vm.CanExecute}, button={ExecuteButton.IsEnabled}; {vm.Message}");
+        if (!ExecuteButton.IsEnabled || vm.CurrentPlan == null)
+            throw new InvalidOperationException("Preview execution button unavailable.");
+        var copyPlan = vm.CurrentPlan;
+        Trace("Executing Copy");
+        await vm.ExecuteCommand.ExecuteAsync(null);
+        await Task.Delay(150);
+        Trace($"Copy executed: {vm.State}, {vm.Summary}, {vm.Message}");
+        var copy = vm.LastResult?.Items.Single();
+        if (copy?.Status != ImportStatus.Copied || !File.Exists(photo) || !File.Exists(copy.Destination) ||
+            vm.LastResult!.PlanId != copyPlan.Id || ExecuteButton.IsEnabled || FolderHeader.Text != "Result categories")
+            throw new InvalidOperationException("Uno Copy result mismatch.");
+        vm.NextImport();
+        DestinationBox.Text = moveDestination;
+        ModeBox.SelectedItem = ImportMode.Move;
+        ConfigurationChanged(this, new RoutedEventArgs());
+        Trace($"Move settings: {vm.Settings.Source} -> {vm.Settings.Destination}; {vm.Settings.Mode}");
+        await vm.AnalyzeAsync();
+        await Task.Delay(150);
+        Trace($"Move analyzed: {vm.State}, {vm.CurrentPlan?.Items.Length}; {vm.Message}");
+        await vm.ExecuteCommand.ExecuteAsync(null);
+        await Task.Delay(150);
+        Trace($"Move executed: {vm.State}, {vm.Summary}, {vm.Message}");
+        var move = vm.LastResult?.Items.Single();
+        if (move?.Status != ImportStatus.Moved || File.Exists(photo) || !File.Exists(move.Destination))
+            throw new InvalidOperationException("Uno Move result mismatch.");
+        vm.Selected = vm.Files.Single();
+        if (!DetailsAction.Text.Contains("Moved") || !vm.Properties.Contains(move.Destination!))
+            throw new InvalidOperationException("Uno result details did not update.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        if (await PreviewImages.LoadAsync(vm.Selected!, 256, timeout.Token) is not { PixelWidth: > 0 })
+            throw new InvalidOperationException("Moved photo could not be decoded at its destination.");
+        File.WriteAllText(marker, "Copy Move Results OK");
+    }
+
     private void ConfigurationChanged(object sender, RoutedEventArgs e)
     {
-        if (!initialized) return;
+        if (!initialized || !vm.CanEditConfiguration) return;
         vm.Update(vm.Settings with
         {
             Source = SourceBox.Text, Destination = DestinationBox.Text, Pattern = PatternBox.Text,
@@ -161,7 +225,7 @@ public sealed partial class WorkbenchPage : Page
         try
         {
             PickerError.Text = "";
-            if (await picker.PickAsync() is { Length: > 0 } path) box.Text = path;
+            if (await picker.PickAsync() is { Length: > 0 } path && vm.CanEditConfiguration) box.Text = path;
             vm.RefreshValidation();
         }
         catch (Exception ex) { PickerError.Text = ex.Message; }
@@ -176,8 +240,23 @@ public sealed partial class WorkbenchPage : Page
         body.Children.Add(new TextBlock { Text = "Move may delete matching source sidecars. Copy does not delete them.", TextWrapping = TextWrapping.Wrap });
         body.Children.Add(new TextBlock { Text = "Markers: %YYYY%, %MM%, %MMM%, %MMM_ENG%, %MMMM%, %MMMM_ENG%, %MMMM_ENG_LOWER%, %d%, %dd%, %Comment% (existing folder comment).", TextWrapping = TextWrapping.Wrap });
         var dialog = new ContentDialog { Title = "Import settings", Content = body, PrimaryButtonText = "Save", CloseButtonText = "Cancel", XamlRoot = XamlRoot };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary && vm.CanEditConfiguration)
             vm.Update(vm.Settings with { Culture = culture.Text, Sidecars = sidecars.Text });
+    }
+
+    private void UpdateResultMode()
+    {
+        FolderHeader.Text = vm.IsShowingResults ? "Result categories" : "Destination folders";
+        FilterBox.Visibility = vm.IsShowingResults ? Visibility.Collapsed : Visibility.Visible;
+        NextImportButton.Visibility = vm.IsShowingResults ? Visibility.Visible : Visibility.Collapsed;
+        CloseResultsButton.Visibility = NextImportButton.Visibility;
+    }
+
+    private void CopyDetails(object sender, RoutedEventArgs e)
+    {
+        var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        data.SetText(vm.Status + "\n" + vm.Summary + (vm.Selected == null ? "" : "\n\n" + vm.Properties));
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
     }
 
     private void RebuildTree()

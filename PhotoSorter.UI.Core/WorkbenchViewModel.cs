@@ -11,13 +11,15 @@ public enum PreviewView { Grid, Table }
 public enum PreviewFilter { All, ToCopy, ToMove, AlreadyInPlace, Duplicates, Skipped, Warnings, Errors }
 public enum PreviewSort { Name, Date, DateSource, Destination, Action, Status, Size }
 
-public enum WorkbenchState { Initial, Analyzing, Ready, Empty, Stale, Cancelled, Failed, PreviewDisabled }
+public enum WorkbenchState { Initial, Analyzing, Ready, Empty, Stale, Cancelled, Failed, PreviewDisabled, DirectPlanning, Executing, Cancelling, Results }
 
 public sealed class FolderNode(string label, string? path, int count = 0)
 {
     public string Label { get; } = label;
     public string? Path { get; } = path;
     internal string? Key { get; init; }
+    internal ImportStatus? ResultStatus { get; init; }
+    internal bool ResultWarnings { get; init; }
     public int Count { get; set; } = count;
     public List<FolderNode> Children { get; } = [];
     public int Warnings { get; set; }
@@ -26,22 +28,23 @@ public sealed class FolderNode(string label, string? path, int count = 0)
     public override string ToString() => Caption;
 }
 
-public sealed record FileRow(ImportItem Item)
+public sealed record FileRow(ImportItem Item, ImportItemResult? Result = null)
 {
     public string Name => Path.GetFileName(Item.Source);
     public string Date => Item.DateAnalysis?.OrganizationDate?.ToString("yyyy-MM-dd") ?? "—";
     public string DateSource => Item.DateAnalysis?.Selected is { } c ? $"{c.Source} / {c.TagName}" : "—";
-    public string Destination => Item.Destination ?? "Unassigned";
+    public string Destination => Result is null ? Item.Destination ?? "Unassigned" : Result.Destination ?? "Not placed";
+    public string ImagePath => Result?.Destination ?? Item.Source;
     public string Action => Item.Action.ToString();
-    public bool HasWarning => Item.NameConflictResolved || Item.Diagnostics.Any(d => !d.IsError);
-    public bool HasError => Item.Action == ImportAction.Error || Item.Diagnostics.Any(d => d.IsError);
-    public string Attention => HasError ? "Error" + (HasWarning ? " · Warning" : "") : HasWarning ? "Warning" : "OK";
+    public bool HasWarning => Item.NameConflictResolved || (Result?.Diagnostics ?? Item.Diagnostics).Any(d => !d.IsError);
+    public bool HasError => Result is { } result ? result.Status is ImportStatus.Error or ImportStatus.RequiresReplanning or ImportStatus.PartialSuccess : Item.Action == ImportAction.Error || Item.Diagnostics.Any(d => d.IsError);
+    public string Attention => Result is not null ? ResultStatusText.Describe(Result.Status) + (HasWarning ? " · Warning" : "") : HasError ? "Error" + (HasWarning ? " · Warning" : "") : HasWarning ? "Warning" : "OK";
     public string Size => Item.Size is long size ? $"{size:N0} B" : "—";
     public bool IsPhoto => Item.MediaType == MediaType.Images;
     public string Caption => $"{Name}  |  {Item.MediaType}  |  {Item.Action}  |  {Item.DateAnalysis?.OrganizationDate?.ToString("yyyy-MM-dd") ?? "—"}  |  {Item.Diagnostics.Count(d => d.IsError)} errors / {Item.Diagnostics.Count(d => !d.IsError)} warnings";
 }
 
-public sealed class WorkbenchViewModel : ObservableObject
+public sealed partial class WorkbenchViewModel : ObservableObject
 {
     private readonly Func<ImportOptions, IProgress<ImportProgress>, CancellationToken, ImportPlan> plan;
     private readonly IRenamer renamer;
@@ -67,14 +70,22 @@ public sealed class WorkbenchViewModel : ObservableObject
     public WorkbenchViewModel(ImportPlanner planner, IRenamer renamer, SettingsStore store)
         : this(planner.Plan, renamer, store) { }
 
+    public WorkbenchViewModel(ImportPlanner planner, ImportExecutor executor, IRenamer renamer, SettingsStore store)
+        : this(planner.Plan, renamer, store, executor.Execute) { }
+
     public WorkbenchViewModel(Func<ImportOptions, IProgress<ImportProgress>, CancellationToken, ImportPlan> plan,
-        IRenamer renamer, SettingsStore store)
+        IRenamer renamer, SettingsStore store,
+        Func<ImportPlan, IProgress<ImportProgress>, CancellationToken, ImportResult>? execute = null)
     {
+        this.execute = execute ?? new ImportExecutor(new System.IO.Abstractions.FileSystem()).Execute;
         this.plan = plan; this.renamer = renamer; this.store = store;
         settings = store.Load();
         state = settings.Preview ? WorkbenchState.Initial : WorkbenchState.PreviewDisabled;
         AnalyzeCommand = new AsyncRelayCommand(AnalyzeAsync, () => CanAnalyze);
-        CancelCommand = new RelayCommand(() => active?.Cancel(), () => IsAnalyzing);
+        CancelCommand = new RelayCommand(Cancel, () => CanCancel);
+        ExecuteCommand = new AsyncRelayCommand(ExecuteAsync, () => CanExecute);
+        NextImportCommand = new RelayCommand(NextImport, () => !IsAnalyzing && LastResult != null);
+        CloseResultsCommand = new RelayCommand(CloseResults, () => !IsAnalyzing && LastResult != null);
     }
 
     public IAsyncRelayCommand AnalyzeCommand { get; }
@@ -105,7 +116,10 @@ public sealed class WorkbenchViewModel : ObservableObject
     public void Update(WorkbenchSettings next)
     {
         if (settings == next) return;
-        bool affectsPlan = settings with { Preview = next.Preview, LeftWidth = next.LeftWidth, RightWidth = next.RightWidth,
+        if (IsImporting)
+            next = settings with { LeftWidth = next.LeftWidth, RightWidth = next.RightWidth, WindowWidth = next.WindowWidth, WindowHeight = next.WindowHeight };
+        if (settings == next) return;
+        bool affectsPlan = settings with { LeftWidth = next.LeftWidth, RightWidth = next.RightWidth,
             WindowWidth = next.WindowWidth, WindowHeight = next.WindowHeight } != next;
         settings = next;
         if (affectsPlan)
@@ -117,8 +131,8 @@ public sealed class WorkbenchViewModel : ObservableObject
                 State = WorkbenchState.Stale;
             }
         }
-        if (!IsAnalyzing && !next.Preview) State = WorkbenchState.PreviewDisabled;
-        else if (!IsAnalyzing && State == WorkbenchState.PreviewDisabled)
+        if (!IsAnalyzing && !next.Preview && !IsShowingResults) State = WorkbenchState.PreviewDisabled;
+        else if (!IsAnalyzing && next.Preview && State == WorkbenchState.PreviewDisabled)
             State = CurrentPlan == null ? WorkbenchState.Initial : CurrentPlan.Items.IsEmpty ? WorkbenchState.Empty : WorkbenchState.Ready;
         try { store.Save(next); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Message = "Settings: " + ex.Message; }
@@ -136,12 +150,11 @@ public sealed class WorkbenchViewModel : ObservableObject
         var snapshotRevision = revision;
         using var cts = new CancellationTokenSource();
         active = cts;
+        operationFinished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        LastResult = null;
         ClearPlan();
         State = WorkbenchState.Analyzing; Message = ""; Progress = null; Notify();
-        var reporter = new Progress<ImportProgress>(p =>
-        {
-            if (ReferenceEquals(active, cts)) { Progress = p; OnPropertyChanged(nameof(Status)); }
-        });
+        using var reporter = CreateReporter(cts);
         try
         {
             var result = await Task.Run(() => plan(options, reporter, cts.Token), cts.Token);
@@ -160,10 +173,16 @@ public sealed class WorkbenchViewModel : ObservableObject
         }
         catch (OperationCanceledException) { State = WorkbenchState.Cancelled; }
         catch (Exception ex) { State = WorkbenchState.Failed; Message = ex.Message; }
-        finally { active = null; Notify(); }
+        finally { FinishOperation(); }
     }
 
-    public void Cancel() => active?.Cancel();
+    public void Cancel()
+    {
+        if (!CanCancel) return;
+        State = WorkbenchState.Cancelling;
+        active!.Cancel();
+        Notify();
+    }
     private void ClearPlan()
     {
         CurrentPlan = null;
@@ -175,16 +194,16 @@ public sealed class WorkbenchViewModel : ObservableObject
     private void Notify()
     {
         foreach (var name in new[] { nameof(Settings), nameof(Validation), nameof(Example), nameof(Status), nameof(Summary),
-            nameof(IsAnalyzing), nameof(CanAnalyze), nameof(Progress), nameof(State), nameof(Message), nameof(PreviewMessage), nameof(FileCount) })
+            nameof(IsAnalyzing), nameof(IsImporting), nameof(CanAnalyze), nameof(CanExecute), nameof(CanCancel), nameof(IsShowingResults), nameof(LastResult), nameof(CanEditConfiguration), nameof(Progress), nameof(State), nameof(Message), nameof(PreviewMessage), nameof(FileCount) })
             OnPropertyChanged(name);
-        AnalyzeCommand.NotifyCanExecuteChanged(); CancelCommand.NotifyCanExecuteChanged();
+        AnalyzeCommand.NotifyCanExecuteChanged(); CancelCommand.NotifyCanExecuteChanged(); ExecuteCommand.NotifyCanExecuteChanged(); NextImportCommand.NotifyCanExecuteChanged(); CloseResultsCommand.NotifyCanExecuteChanged();
     }
 
-    public string Status => State == WorkbenchState.Analyzing && Progress is { } p
-        ? $"{p.Phase}: {p.Processed} / {p.Total?.ToString() ?? "?"} — {p.CurrentFile}"
+    public string Status => IsAnalyzing && Progress is { } p
+        ? $"{(State == WorkbenchState.Cancelling ? "Cancelling…" : p.Phase.ToString())}: {p.Processed} / {p.Total?.ToString() ?? "?"} — {p.CurrentFile}\nSuccessful: {p.Successful} · Skipped: {p.Skipped} · Warnings: {p.Warnings} · Errors: {p.Errors}"
         : State + (string.IsNullOrEmpty(Message) ? "" : ": " + Message);
 
-    public string Summary => CurrentPlan is not { } p ? "No current plan" :
+    public string Summary => LastResult is { } result ? ResultSummary(result) : CurrentPlan is not { } p ? "No current plan" :
         $"Discovered {p.Items.Length}    Copy {Count(ImportAction.Copy)}    Move {Count(ImportAction.Move)}    In place {Count(ImportAction.AlreadyInPlace)}    Duplicate removal {Count(ImportAction.RemoveDuplicateSource)}    Skipped {Count(ImportAction.Skip) + Count(ImportAction.SkipIdentical)}    Errors {Count(ImportAction.Error)}\n" +
         $"Files with warnings {rows.Count(i => i.HasWarning)} · Files with errors {rows.Count(i => i.HasError)} · Diagnostics: {p.Diagnostics.Count(d => !d.IsError)} warnings / {p.Diagnostics.Count(d => d.IsError)} errors" +
         string.Concat(p.Diagnostics.Where(d => d.ItemId == null).Select(d => "\n" + d.Message));
@@ -282,27 +301,30 @@ public sealed class WorkbenchViewModel : ObservableObject
     }
     public IReadOnlyList<FileRow> Files => files;
     public string FileCount => $"{Files.Count:N0} / {rows.Length:N0} files";
-    public string PreviewMessage => State switch
+    public string PreviewMessage => IsShowingResults ? (Files.Count == 0 ? "No matching results." : "") : State switch
     {
         WorkbenchState.Initial => "No preview. Choose folders and Analyze.",
         WorkbenchState.Analyzing => "Analyzing media…",
         WorkbenchState.Empty => "No files to process.",
         WorkbenchState.Stale => "Preview invalidated. Analyze again.",
-        WorkbenchState.Failed => "Analysis failed: " + Message,
-        WorkbenchState.Cancelled => "Analysis cancelled.",
-        WorkbenchState.PreviewDisabled => "Preview disabled. Direct import will be available in stage 6.",
+        WorkbenchState.Failed => "Operation failed: " + Message,
+        WorkbenchState.Cancelled => "Operation cancelled.",
+        WorkbenchState.DirectPlanning => "Planning import…",
+        WorkbenchState.Executing => "Executing import…",
+        WorkbenchState.Cancelling => "Cancelling…",
+        WorkbenchState.PreviewDisabled => "Preview disabled. Choose Execute to import directly.",
         _ => Files.Count == 0 ? "No matching files." : ""
     };
 
     private void RefreshFiles()
     {
-        var matching = rows.Where(r => (folder?.Path switch
+        var matching = rows.Where(r => (IsShowingResults ? (folder?.ResultStatus is not { } status || r.Result?.Status == status) && (folder?.ResultWarnings != true || r.HasWarning) : (folder?.Path switch
         {
             null => true,
             "" => r.Item.Destination == null,
             _ => CurrentPlan?.DestinationFolderKeys.TryGetValue(r.Item.Id, out var key) == true &&
                 (key == folder.Key || (folder.Key is { Length: > 0 } prefix && key.StartsWith(prefix + "/", StringComparison.Ordinal)))
-        }) && r.Name.Contains(search, StringComparison.OrdinalIgnoreCase) && MatchesFilter(r));
+        })) && r.Name.Contains(search, StringComparison.OrdinalIgnoreCase) && (IsShowingResults || MatchesFilter(r)));
         IOrderedEnumerable<FileRow> Order<T>(Func<FileRow, T> key, IComparer<T>? comparer = null) =>
             descending ? matching.OrderByDescending(key, comparer) : matching.OrderBy(key, comparer);
         var ordered = sort switch
@@ -311,7 +333,7 @@ public sealed class WorkbenchViewModel : ObservableObject
             PreviewSort.DateSource => Order(r => r.DateSource, StringComparer.OrdinalIgnoreCase),
             PreviewSort.Destination => Order(r => r.Destination, StringComparer.OrdinalIgnoreCase),
             PreviewSort.Action => Order(r => r.Action, StringComparer.OrdinalIgnoreCase),
-            PreviewSort.Status => Order(r => r.HasError ? 2 : r.HasWarning ? 1 : 0),
+            PreviewSort.Status => Order(r => r.Result is { } result ? (int)result.Status : r.HasError ? 2 : r.HasWarning ? 1 : 0),
             PreviewSort.Size => Order(r => r.Item.Size),
             _ => Order(r => r.Name, StringComparer.OrdinalIgnoreCase)
         };
@@ -345,7 +367,7 @@ public sealed class WorkbenchViewModel : ObservableObject
         }
     }
     public IReadOnlyList<MediaDateCandidate> DateCandidates => Selected?.Item.DateAnalysis?.Candidates ?? [];
-    public string Properties => Selected?.Item is not { } i ? "Select a file" :
+    public string Properties => Selected?.Result is { } result ? ResultDetails(Selected.Item, result) : Selected?.Item is not { } i ? "Select a file" :
         $"{Path.GetFileName(i.Source)}\nSource: {i.Source}\nDestination: {i.Destination ?? "Unassigned"}\nSize: {i.Size?.ToString("N0") ?? "Unknown"} bytes\nFormat: {Path.GetExtension(i.Source)} · {i.MediaType}\nAction: {i.Action}\nReason: {i.Reason}\nOrganization date: {i.DateAnalysis?.OrganizationDate}\nSelected source: {i.DateAnalysis?.Selected?.Source} / {i.DateAnalysis?.Selected?.TagName}\nTimezone certainty: {i.DateAnalysis?.Selected?.TimeZoneCertainty.ToString() ?? "Unknown"}\n" +
         (i.NameConflictResolved ? "Warning: Destination name conflict resolved.\n" : "") +
         (i.ExistingConflict is { } conflict ? $"Existing conflict: {conflict.Path}\n" : "") +
