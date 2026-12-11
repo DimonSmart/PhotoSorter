@@ -47,6 +47,12 @@ public sealed partial class WorkbenchPage : Page
             File.WriteAllText(marker, Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
             var themeMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_THEME_MARKER");
             if (!string.IsNullOrEmpty(themeMarker)) File.WriteAllText(themeMarker, ActualTheme.ToString());
+            var layoutMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_LAYOUT_MARKER");
+            if (!string.IsNullOrEmpty(layoutMarker))
+            {
+                await Task.Delay(4000);
+                File.WriteAllText(layoutMarker, FormattableString.Invariant($"page={ActualWidth}x{ActualHeight} xamlRoot={XamlRoot?.Size.Width}x{XamlRoot?.Size.Height} workspace={Workspace.ActualWidth}x{Workspace.ActualHeight} configuration={ConfigurationPanel.ActualWidth}"));
+            }
             var virtualizationMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_VIRTUALIZATION_MARKER");
             if (!string.IsNullOrEmpty(virtualizationMarker))
             {

@@ -7,11 +7,13 @@ $pickerMarker = Join-Path $root "picker.txt"
 $selection = Join-Path $root "selected"
 $virtualizationMarker = Join-Path $root "virtualization.txt"
 $themeMarker = Join-Path $root "theme.txt"
+$layoutMarker = Join-Path $root "layout.txt"
 New-Item -ItemType Directory -Path $selection | Out-Null
 $env:PHOTOSORTER_SMOKE_MARKER = $marker
 $env:PHOTOSORTER_SMOKE_SETTINGS_PATH = Join-Path $root "settings.json"
 if ($CheckPicker) { $env:PHOTOSORTER_SMOKE_PICKER_MARKER = $pickerMarker }
 if ($ExpectedTheme) { $env:PHOTOSORTER_SMOKE_THEME_MARKER = $themeMarker }
+if ($IsMacOS) { $env:PHOTOSORTER_SMOKE_LAYOUT_MARKER = $layoutMarker }
 if ($CheckVirtualization) {
     $source = Join-Path $root 'media'
     New-Item -ItemType Directory -Path $source | Out-Null
@@ -79,6 +81,7 @@ try {
     }
     if ($IsMacOS) {
         New-Item -ItemType Directory -Force TestResults | Out-Null
+        Write-Host "Workbench layout: $(Wait-Marker $layoutMarker 30)"
         & swift scripts/uno-window-smoke.macos.swift $appId TestResults/uno-window-macos.png
         if ($LASTEXITCODE) { throw "macOS window rendering check failed ($LASTEXITCODE)" }
     }
@@ -105,5 +108,5 @@ try {
     if ($appId) { Stop-Process -Id $appId -Force -ErrorAction SilentlyContinue }
     if (!$process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item Env:PHOTOSORTER_SMOKE_MARKER,Env:PHOTOSORTER_SMOKE_PICKER_MARKER,Env:PHOTOSORTER_SMOKE_VIRTUALIZATION_MARKER,Env:PHOTOSORTER_SMOKE_THEME_MARKER,Env:PHOTOSORTER_SMOKE_SETTINGS_PATH -ErrorAction SilentlyContinue
+    Remove-Item Env:PHOTOSORTER_SMOKE_MARKER,Env:PHOTOSORTER_SMOKE_PICKER_MARKER,Env:PHOTOSORTER_SMOKE_VIRTUALIZATION_MARKER,Env:PHOTOSORTER_SMOKE_THEME_MARKER,Env:PHOTOSORTER_SMOKE_LAYOUT_MARKER,Env:PHOTOSORTER_SMOKE_SETTINGS_PATH -ErrorAction SilentlyContinue
 }
