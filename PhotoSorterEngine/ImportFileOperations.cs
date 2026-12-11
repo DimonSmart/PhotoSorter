@@ -1,4 +1,5 @@
 using System.IO.Abstractions;
+using System.Buffers;
 using System.Collections.Concurrent;
 
 namespace PhotoSorterEngine;
@@ -112,15 +113,24 @@ internal sealed class ImportFileOperations(IFileSystem fs, IFileIdentityProvider
     internal static bool Identical(Stream left, Stream right, CancellationToken token)
     {
         if (left.Length != right.Length) return false;
-        var x = new byte[128 * 1024];
-        var y = new byte[x.Length];
-        while (true)
+        var size = (int)Math.Clamp(left.Length, 1, 128 * 1024);
+        var x = ArrayPool<byte>.Shared.Rent(size);
+        var y = ArrayPool<byte>.Shared.Rent(size);
+        try
         {
-            token.ThrowIfCancellationRequested();
-            var n = left.ReadAtLeast(x, x.Length, false);
-            var m = right.ReadAtLeast(y, y.Length, false);
-            if (n != m || !x.AsSpan(0, n).SequenceEqual(y.AsSpan(0, m))) return false;
-            if (n == 0) return true;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                var n = left.ReadAtLeast(x.AsSpan(0, size), size, false);
+                var m = right.ReadAtLeast(y.AsSpan(0, size), size, false);
+                if (n != m || !x.AsSpan(0, n).SequenceEqual(y.AsSpan(0, m))) return false;
+                if (n == 0) return true;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(x);
+            ArrayPool<byte>.Shared.Return(y);
         }
     }
 

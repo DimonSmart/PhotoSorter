@@ -16,16 +16,18 @@ public sealed class ImportOptions
     public string DestinationDirectory { get; }
     public ImportMode Mode { get; }
     public string NamePattern { get; }
+    public string CultureName { get; }
     public bool UseFileCreationDateIfNoExif { get; }
     public ImmutableArray<string> SidecarExtensions { get; }
     public MediaType MediaType { get; }
     public ImportOptions(string sourceDirectory, string destinationDirectory, ImportMode mode, string namePattern,
-        bool useFileCreationDateIfNoExif, IEnumerable<string>? sidecarExtensions = null, MediaType mediaType = MediaType.All)
+        bool useFileCreationDateIfNoExif, IEnumerable<string>? sidecarExtensions = null, MediaType mediaType = MediaType.All, string? cultureName = null)
     {
         SourceDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceDirectory));
         DestinationDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDirectory));
         Mode = Enum.IsDefined(mode) ? mode : throw new ArgumentOutOfRangeException(nameof(mode));
         NamePattern = namePattern ?? throw new ArgumentNullException(nameof(namePattern));
+        CultureName = System.Globalization.CultureInfo.GetCultureInfo(cultureName ?? System.Globalization.CultureInfo.CurrentCulture.Name).Name;
         UseFileCreationDateIfNoExif = useFileCreationDateIfNoExif;
         SidecarExtensions = (sidecarExtensions ?? []).Select(e => e.Trim().TrimStart('.'))
             .Where(e => e.Length > 0).Select(e => "." + e.ToLowerInvariant())
@@ -37,7 +39,7 @@ public sealed class ImportOptions
     }
     public bool Matches(ImportOptions other) =>
         SourceDirectory == other.SourceDirectory && DestinationDirectory == other.DestinationDirectory &&
-        Mode == other.Mode && NamePattern == other.NamePattern &&
+        Mode == other.Mode && NamePattern == other.NamePattern && CultureName == other.CultureName &&
         UseFileCreationDateIfNoExif == other.UseFileCreationDateIfNoExif &&
         MediaType == other.MediaType && SidecarExtensions.SequenceEqual(other.SidecarExtensions);
 }

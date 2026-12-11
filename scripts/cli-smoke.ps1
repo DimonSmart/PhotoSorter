@@ -42,6 +42,23 @@ try {
         Remove-Item $copied
         Invoke-DotnetChecked $published @parameters --PhotoSorter:Action=Sort --PhotoSorter:UseCopyInsteadOfMove=false
         if ((Test-Path $photo) -or (Get-FileHash $copied).Hash -ne $hash) { throw 'Move smoke failed' }
+
+        Copy-Item (Join-Path $root 'PhotoSorterEngineTests/TestData/Canon/Canon_40D.jpg') $photo
+        Set-Content -Path $copied -Value 'existing different content' -NoNewline
+        $existingHash = (Get-FileHash $copied).Hash
+        $sidecar = Join-Path $source 'photo.xmp'
+        Set-Content -Path $sidecar -Value 'sidecar'
+        $renamed = Join-Path $destination '2008/05/photo_1.jpg'
+        $conflictArgs = @($parameters) + @('--PhotoSorter:UseCopyInsteadOfMove=false', '--PhotoSorter:ComplimentaryFileExtensionsToDelete:0=.xmp')
+        $conflictPreview = & dotnet $published @conflictArgs --PhotoSorter:Action=TestOnly
+        if ($LASTEXITCODE -ne 0) { throw "Conflict preview failed: $LASTEXITCODE" }
+        $conflictText = $conflictPreview -join "`n"
+        foreach ($expected in @('Move/NameConflictResolved', 'photo_1.jpg', 'delete sidecar', 'Plan Move: 1', 'Plan folder')) {
+            if (!$conflictText.Contains($expected)) { throw "Conflict preview missing: $expected" }
+        }
+        if (!(Test-Path $photo) -or !(Test-Path $sidecar) -or (Test-Path $renamed) -or (Get-FileHash $copied).Hash -ne $existingHash) { throw 'Conflict preview modified files' }
+        Invoke-DotnetChecked $published @conflictArgs --PhotoSorter:Action=Sort
+        if ((Test-Path $photo) -or (Test-Path $sidecar) -or (Get-FileHash $renamed).Hash -ne $hash -or (Get-FileHash $copied).Hash -ne $existingHash) { throw 'Conflict execution differed from preview' }
     } finally { Pop-Location }
 } finally {
     $env:PHOTOSORTER_FFMPEG_PATH = $oldFfmpeg

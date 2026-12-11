@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Buffers;
 using System.IO.Abstractions;
 using static PhotoSorterEngine.ImportFileOperations;
 
@@ -106,21 +107,29 @@ public sealed class ImportExecutor(IFileSystem fs, IFileIdentityProvider? identi
             try
             {
                 using (var input = fs.File.Open(item.Source, FileMode.Open, FileAccess.Read, FileShare.Read))
-                using (var output = fs.File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var output = fs.File.Open(temp, new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
+                    Options = FileOptions.WriteThrough, BufferSize = 128 * 1024
+                }))
                 {
                     ownsTemp = true;
-                    var buffer = new byte[128 * 1024];
-                    int n;
-                    while ((n = input.Read(buffer, 0, buffer.Length)) != 0)
+                    var buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
+                    try
                     {
-                        token.ThrowIfCancellationRequested();
-                        output.Write(buffer, 0, n);
+                        int n;
+                        while ((n = input.Read(buffer, 0, buffer.Length)) != 0)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            output.Write(buffer, 0, n);
+                        }
+                        output.Flush();
                     }
-                    output.Flush();
+                    finally { ArrayPool<byte>.Shared.Return(buffer); }
                 }
                 CheckSnapshot(item.Source, item.SourceSnapshot);
                 if (!io.Identical(item.Source, temp, token)) throw new StaleException("Copied data did not match source.");
-                if (OperatingSystem.IsWindows()) fs.File.SetCreationTimeUtc(temp, item.SourceSnapshot!.CreationUtc);
+                if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) fs.File.SetCreationTimeUtc(temp, item.SourceSnapshot!.CreationUtc);
                 fs.File.SetLastWriteTimeUtc(temp, item.SourceSnapshot!.LastWriteUtc);
                 token.ThrowIfCancellationRequested();
                 io.EnsureSafe(options.DestinationDirectory, target);

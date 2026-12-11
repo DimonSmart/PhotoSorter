@@ -523,6 +523,37 @@ public sealed class ImportPlanTests(ITestOutputHelper output) : IDisposable
     }
 
     [Fact]
+    public void CultureIsSnapshottedForLocalizedMonthMarkers()
+    {
+        Put(Source, "photo.jpg");
+        var options = new ImportOptions(Source, Destination, ImportMode.Copy, "%MMMM%", false, cultureName: "es-ES");
+        var plan = Plan(options);
+        Assert.Equal(Path.Combine(Destination, "marzo", "photo.jpg"), Assert.Single(plan.Items).Destination);
+        Assert.False(plan.IsCurrent(new ImportOptions(Source, Destination, ImportMode.Copy, "%MMMM%", false, cultureName: "en-US")));
+    }
+
+    [Fact]
+    public void ManyNameConflictsHaveUniqueDeterministicDestinations()
+    {
+        const int count = 1000;
+        var source = Source;
+        var target = Target("photo.jpg");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllText(target, "000000");
+        for (int i = 1; i <= count; i++) Put(source, $"{i:D4}/photo.jpg", i.ToString("D6"));
+        var sw = Stopwatch.StartNew();
+        var plan = Plan(Options(ImportMode.Copy));
+        sw.Stop();
+        Assert.Equal(count, plan.Items.Length);
+        Assert.Equal(count, plan.Items.Count(i => i.NameConflictResolved));
+        Assert.Equal(count, plan.Items.Select(i => i.Destination).Distinct().Count());
+        Assert.Equal(Target("photo_1.jpg"), plan.Items[0].Destination);
+        Assert.Equal(Target($"photo_{count}.jpg"), plan.Items[^1].Destination);
+        output.WriteLine($"CONFLICT BENCHMARK files={count} elapsed_ms={sw.Elapsed.TotalMilliseconds:F1}");
+        Assert.Single(Directory.GetFiles(Destination, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
     public void SyntheticTenThousandFilesBenchmark()
     {
         const int count = 10_000;

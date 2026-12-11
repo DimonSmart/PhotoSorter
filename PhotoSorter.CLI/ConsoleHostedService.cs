@@ -11,6 +11,7 @@ internal sealed class ConsoleHostedService(ILogger<ConsoleHostedService> logger,
 {
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        Environment.ExitCode = 130; // Default if host shutdown interrupts the operation before it returns.
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, lifetime.ApplicationStopping);
         try { Environment.ExitCode = Run(cancellation.Token); }
         catch (OperationCanceledException) { Environment.ExitCode = 130; logger.LogWarning("Cancelled."); }

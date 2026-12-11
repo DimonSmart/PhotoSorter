@@ -288,7 +288,7 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             options.NamePattern.Replace("%Comment%", "", StringComparison.OrdinalIgnoreCase)
                 .Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries));
         ValidatePattern(pattern);
-        return Path.GetFullPath(renamer.Rename(source, day.ToDateTime(TimeOnly.MinValue), options.DestinationDirectory, pattern));
+        return Path.GetFullPath(renamer.Rename(source, day.ToDateTime(TimeOnly.MinValue), options.DestinationDirectory, pattern, System.Globalization.CultureInfo.GetCultureInfo(options.CultureName)));
     }
 
     private static void Count(ImportItem item, ref int ok, ref int skipped, ref int warnings, ref int errors)
@@ -307,7 +307,7 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             var number = day.DayNumber + offset;
             if (number < DateOnly.MinValue.DayNumber || number > DateOnly.MaxValue.DayNumber) continue;
             var pattern = renamer.Rename(source, DateOnly.FromDayNumber(number).ToDateTime(TimeOnly.MinValue),
-                options.DestinationDirectory, options.NamePattern);
+                options.DestinationDirectory, options.NamePattern, System.Globalization.CultureInfo.GetCultureInfo(options.CultureName));
             var expected = RelativeDirectory(options.DestinationDirectory, Path.GetDirectoryName(Path.GetFullPath(pattern))!).Split(Path.DirectorySeparatorChar);
             var actual = RelativeDirectory(options.DestinationDirectory, Path.GetDirectoryName(source)!).Split(Path.DirectorySeparatorChar);
             if (expected.Length != actual.Length) continue;
@@ -317,7 +317,7 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
             {
                 var parts = Regex.Split(expected[i], "%Comment%", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
                 var expression = "\\A" + string.Join(".*", parts.Select(Regex.Escape)) + "\\z";
-                if (!Regex.IsMatch(actual[i], expression, RegexOptions.CultureInvariant | RegexOptions.Singleline |
+                if (!Regex.IsMatch(actual[i], expression, RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking |
                     (io.ComparerFor(parent) == StringComparer.OrdinalIgnoreCase ? RegexOptions.IgnoreCase : RegexOptions.None)))
                 { matches = false; break; }
                 parent = Path.Combine(parent, actual[i]);
