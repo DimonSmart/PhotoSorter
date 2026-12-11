@@ -33,13 +33,25 @@ public sealed partial class WorkbenchPage : Page
             if (e.PropertyName is nameof(vm.Progress) or nameof(vm.IsAnalyzing)) UpdateProgress();
         };
         initialized = true;
-        Loaded += (_, _) =>
+        Loaded += WorkbenchLoaded;
+    }
+
+    private void WorkbenchLoaded(object sender, RoutedEventArgs args)
+    {
+        vm.RefreshValidation();
+        Loaded -= WorkbenchLoaded;
+        var marker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_MARKER");
+        if (string.IsNullOrEmpty(marker)) return;
+        DispatcherQueue.TryEnqueue(async () =>
         {
-            vm.RefreshValidation();
-            var marker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_MARKER");
-            if (!string.IsNullOrEmpty(marker))
-                DispatcherQueue.TryEnqueue(() => File.WriteAllText(marker, "Workbench loaded"));
-        };
+            File.WriteAllText(marker, Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+            var pickerMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_PICKER_MARKER");
+            if (!string.IsNullOrEmpty(pickerMarker))
+            {
+                await Browse(SourceBox);
+                File.WriteAllText(pickerMarker, string.IsNullOrEmpty(PickerError.Text) ? SourceBox.Text : "ERROR: " + PickerError.Text);
+            }
+        });
     }
 
     private void ConfigurationChanged(object sender, RoutedEventArgs e)
@@ -117,6 +129,13 @@ public sealed partial class WorkbenchPage : Page
         var p = vm.Progress;
         AnalysisProgress.IsIndeterminate = p?.Total is not > 0;
         if (p?.Total is > 0) AnalysisProgress.Value = Math.Clamp(100d * p.Processed / p.Total.Value, 0, 100);
+    }
+
+    private void LayoutSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!initialized) return;
+        ConfigurationPanel.MinWidth = Math.Max(620, e.NewSize.Width - 24);
+        Workspace.MinWidth = Math.Max(760, e.NewSize.Width - 24);
     }
 
     private void ApplyWidths()

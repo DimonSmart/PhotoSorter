@@ -43,10 +43,18 @@ public sealed class SettingsStore(string path)
         {
             var value = JsonSerializer.Deserialize<WorkbenchSettings>(File.ReadAllText(path));
             return value is { Version: 1, Source: not null, Destination: not null, Pattern: not null, Culture: not null, Sidecars: not null }
-                && Enum.IsDefined(value.Mode) && Enum.IsDefined(value.Media) ? value : new();
+                && Enum.IsDefined(value.Mode) && Enum.IsDefined(value.Media)
+                && double.IsFinite(value.LeftWidth) && double.IsFinite(value.RightWidth)
+                && IsCultureValid(value.Culture) ? value : new();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return new(); }
     }
+    private static bool IsCultureValid(string culture)
+    {
+        try { _ = CultureInfo.GetCultureInfo(culture); return true; }
+        catch (CultureNotFoundException) { return false; }
+    }
+
     public void Save(WorkbenchSettings settings)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);

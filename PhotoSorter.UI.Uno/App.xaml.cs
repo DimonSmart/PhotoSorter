@@ -25,7 +25,8 @@ public partial class App : Application
             .AddSingleton<IRenamer, Renamer>()
             .AddSingleton<ImportPlanner>()
             .AddSingleton<ImportExecutor>()
-            .AddSingleton(SettingsStore.Default())
+            .AddSingleton(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_SETTINGS_PATH"))
+                ? SettingsStore.Default() : new SettingsStore(Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_SETTINGS_PATH")!))
             .AddSingleton<IFolderSelection, DesktopFolderSelection>()
             .AddSingleton<WorkbenchViewModel>(s => new(s.GetRequiredService<ImportPlanner>(), s.GetRequiredService<IRenamer>(), s.GetRequiredService<SettingsStore>()))
             .BuildServiceProvider();

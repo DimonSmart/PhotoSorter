@@ -7,7 +7,7 @@
             <Setter Property="Margin" Value="0,0,0,8"/>
         </Style>
     </Page.Resources>
-    <Grid Padding="12" RowSpacing="8" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <Grid Padding="12" RowSpacing="8" SizeChanged="LayoutSizeChanged" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -15,7 +15,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollBarVisibility="Auto" MaxHeight="270">
-            <StackPanel Spacing="6" MinWidth="620">
+            <StackPanel x:Name="ConfigurationPanel" Spacing="6" MinWidth="620">
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBlock Text="Source" VerticalAlignment="Center"/>
