@@ -1,0 +1,176 @@
+using System.Collections.Immutable;
+using System.IO.Abstractions;
+using static PhotoSorterEngine.ImportFileOperations;
+
+namespace PhotoSorterEngine;
+
+public sealed class ImportExecutor(IFileSystem fs)
+{
+    private readonly ImportFileOperations io = new(fs);
+    private sealed class StaleException(string message) : IOException(message);
+
+    public ImportResult Execute(ImportPlan plan, IProgress<ImportProgress>? progress = null, CancellationToken token = default)
+    {
+        var results = new List<ImportItemResult>();
+        var byId = new Dictionary<int, ImportItemResult>();
+        int successful = 0, skipped = 0, warnings = 0, errors = 0;
+        foreach (var item in plan.Items)
+        {
+            var result = token.IsCancellationRequested
+                ? Result(item, ImportStatus.Cancelled)
+                : ExecuteItem(plan.Options, item, byId, token);
+            results.Add(result);
+            byId.Add(item.Id, result);
+            if (result.Status is ImportStatus.Copied or ImportStatus.Moved or ImportStatus.DuplicateRemoved) successful++;
+            else if (result.Status is ImportStatus.Error or ImportStatus.RequiresReplanning or ImportStatus.PartialSuccess) errors++;
+            else skipped++;
+            warnings += result.Diagnostics.Count(d => !d.IsError);
+            progress?.Report(new(ImportPhase.Execution, plan.Items.Length, plan.Items.Length, results.Count,
+                successful, skipped, warnings, errors, item.Source));
+        }
+        return new(plan.Id, token.IsCancellationRequested || results.Any(r => r.Status == ImportStatus.Cancelled), results);
+    }
+
+    private ImportItemResult ExecuteItem(ImportOptions options, ImportItem item,
+        Dictionary<int, ImportItemResult> results, CancellationToken token)
+    {
+        if (item.Action == ImportAction.Error) return Result(item, ImportStatus.Error);
+        if (item.Action == ImportAction.Skip) return Result(item, ImportStatus.Skipped);
+        var sourceRemoved = false;
+        var published = false;
+        var sidecars = ImmutableArray.CreateBuilder<SidecarResult>();
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var target = item.Destination!;
+            io.EnsureSafe(options.SourceDirectory, item.Source);
+            io.EnsureSafe(options.DestinationDirectory, target);
+            CheckSnapshot(item.Source, item.SourceSnapshot);
+            if (item.Action == ImportAction.AlreadyInPlace) return Result(item, ImportStatus.AlreadyInPlace);
+            if (PathComparer.Equals(item.Source, target)) throw new StaleException("Source and destination are the same path.");
+
+            if (item.Action is ImportAction.SkipIdentical or ImportAction.RemoveDuplicateSource)
+            {
+                if (item.DependsOn is int id)
+                {
+                    if (!results.TryGetValue(id, out var previous) || previous.Status is not (ImportStatus.Copied or ImportStatus.Moved))
+                        throw new StaleException("Required operation did not succeed.");
+                }
+                else CheckSnapshot(target, item.DestinationSnapshot);
+                if (!fs.File.Exists(target) || !io.Identical(item.Source, target, token))
+                    throw new StaleException("Duplicate content no longer matches.");
+                if (item.Action == ImportAction.SkipIdentical) return Result(item, ImportStatus.SkippedIdentical);
+                token.ThrowIfCancellationRequested();
+                io.EnsureSafe(options.SourceDirectory, item.Source);
+                io.EnsureSafe(options.DestinationDirectory, target);
+                CheckSnapshot(item.Source, item.SourceSnapshot);
+                fs.File.Delete(item.Source);
+                sourceRemoved = true;
+                return Result(item, ImportStatus.DuplicateRemoved, sourceRemoved: true);
+            }
+
+            foreach (var sidecar in item.Sidecars)
+            {
+                io.EnsureSafe(options.SourceDirectory, sidecar.Path);
+                CheckSnapshot(sidecar.Path, sidecar.Snapshot);
+            }
+            if (io.Attributes(target) != null) throw new StaleException("Destination is no longer free.");
+            var directory = Path.GetDirectoryName(target)!;
+            fs.Directory.CreateDirectory(directory);
+            io.EnsureSafe(options.DestinationDirectory, target);
+            // Stage on destination volume, compare bytes, publish without replacement, then remove source.
+            var temp = Path.Combine(directory, ".photosorter-" + Guid.NewGuid().ToString("N") + ".tmp");
+            var ownsTemp = false;
+            try
+            {
+                using (var input = fs.File.Open(item.Source, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var output = fs.File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    ownsTemp = true;
+                    var buffer = new byte[128 * 1024];
+                    int n;
+                    while ((n = input.Read(buffer, 0, buffer.Length)) != 0)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        output.Write(buffer, 0, n);
+                    }
+                    output.Flush();
+                    if (output is FileStream fileStream) fileStream.Flush(flushToDisk: true);
+                }
+                CheckSnapshot(item.Source, item.SourceSnapshot);
+                if (!io.Identical(item.Source, temp, token)) throw new StaleException("Copied data did not match source.");
+                fs.File.SetLastWriteTimeUtc(temp, item.SourceSnapshot!.LastWriteUtc);
+                token.ThrowIfCancellationRequested();
+                io.EnsureSafe(options.DestinationDirectory, target);
+                if (io.Attributes(target) != null) throw new StaleException("Destination appeared during copy.");
+                fs.File.Move(temp, target, overwrite: false);
+                ownsTemp = false;
+                published = true;
+            }
+            finally
+            {
+                if (ownsTemp) fs.File.Delete(temp);
+            }
+            if (item.Action == ImportAction.Copy) return Result(item, ImportStatus.Copied, published: true);
+
+            token.ThrowIfCancellationRequested();
+            io.EnsureSafe(options.SourceDirectory, item.Source);
+            io.EnsureSafe(options.DestinationDirectory, target);
+            CheckSnapshot(item.Source, item.SourceSnapshot);
+            if (!io.Identical(item.Source, target, token)) throw new StaleException("Published file no longer matches source.");
+            token.ThrowIfCancellationRequested();
+            fs.File.Delete(item.Source);
+            sourceRemoved = true;
+            foreach (var sidecar in item.Sidecars)
+            {
+                if (token.IsCancellationRequested) break;
+                try
+                {
+                    io.EnsureSafe(options.SourceDirectory, sidecar.Path);
+                    CheckSnapshot(sidecar.Path, sidecar.Snapshot);
+                    fs.File.Delete(sidecar.Path);
+                    sidecars.Add(new(sidecar.Path, true, null));
+                }
+                catch (Exception ex) when (Recoverable(ex))
+                {
+                    sidecars.Add(new(sidecar.Path, false, Diagnostic(item, ImportDiagnosticCode.SidecarFailed, ex.Message)));
+                }
+            }
+            var partial = sidecars.Count != item.Sidecars.Length || sidecars.Any(s => !s.Deleted);
+            return Result(item, partial ? ImportStatus.PartialSuccess : ImportStatus.Moved, true, true, sidecars.ToImmutable());
+        }
+        catch (OperationCanceledException)
+        {
+            return Result(item, published || sourceRemoved ? ImportStatus.PartialSuccess : ImportStatus.Cancelled,
+                sourceRemoved, published, sidecars.ToImmutable(), Diagnostic(item, ImportDiagnosticCode.Cancelled, "Cancelled."));
+        }
+        catch (Exception ex) when (Recoverable(ex))
+        {
+            var stale = ex is StaleException || (!published && item.Destination != null &&
+                item.Action is ImportAction.Copy or ImportAction.Move && fs.File.Exists(item.Destination));
+            return Result(item, published || sourceRemoved ? ImportStatus.PartialSuccess : stale ? ImportStatus.RequiresReplanning : ImportStatus.Error,
+                sourceRemoved, published, sidecars.ToImmutable(),
+                Diagnostic(item, stale ? ImportDiagnosticCode.StalePlan : ImportDiagnosticCode.ExecutionFailed, ex.Message));
+        }
+    }
+
+    private void CheckSnapshot(string path, FileSnapshot? expected)
+    {
+        if (expected is null || !fs.File.Exists(path) || io.Snapshot(path) != expected)
+            throw new StaleException("File changed since planning: " + path);
+    }
+    private static ImportDiagnostic Diagnostic(ImportItem item, ImportDiagnosticCode code, string message) =>
+        new(ImportPhase.Execution, code, message, item.Id, item.Source, item.Destination);
+    private static ImportItemResult Result(ImportItem item, ImportStatus status, bool sourceRemoved = false,
+        bool published = false, ImmutableArray<SidecarResult> sidecars = default, ImportDiagnostic? diagnostic = null)
+    {
+        if (sidecars.IsDefault) sidecars = [];
+        var completed = sidecars.Select(s => s.Path).ToHashSet(PathComparer);
+        sidecars = sidecars.AddRange(item.Sidecars.Where(s => !completed.Contains(s.Path)).Select(s => new SidecarResult(s.Path, false, null)));
+        var diagnostics = item.Diagnostics.AddRange(sidecars.Select(s => s.Diagnostic).OfType<ImportDiagnostic>());
+        if (diagnostic is not null) diagnostics = diagnostics.Add(diagnostic);
+        return new(item.Id, item.Action, status, item.Source,
+            published || status is ImportStatus.AlreadyInPlace or ImportStatus.SkippedIdentical or ImportStatus.DuplicateRemoved ? item.Destination : null,
+            sourceRemoved, sidecars, diagnostics);
+    }
+}
