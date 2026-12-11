@@ -2,7 +2,7 @@
 
 # PhotoSorter
 
-Organize photographs and videos into a date-based library. The existing engine and CLI are retained while a future Uno Platform desktop interface is planned (see [.idd/intent](.idd/intent/INDEX.md)).
+Organize photographs and videos into a date-based library. The shared import engine and CLI are retained while a future Uno Platform desktop interface is planned (see [.idd/intent](.idd/intent/INDEX.md)).
 
 ## Build and test
 
@@ -36,6 +36,23 @@ dotnet run --project PhotoSorter.CLI -- --PhotoSorter:Action=TestOnly --PhotoSor
 To execute, explicitly select `Sort` and set `PhotoSorter:UseCopyInsteadOfMove` to true for copy or false for move. Existing configuration keys remain supported. Both slash styles work in folder patterns. Relative source/destination paths are interpreted relative to the process working directory. App settings and bundled native libraries are resolved relative to the application, not the working directory.
 
 Publish using `dotnet publish PhotoSorter.CLI -c Release`. Run the resulting `PhotoSorter.CLI.dll` with dotnet from any working directory.
+
+### Planning and execution (Stage 3)
+
+Both CLI actions build the same immutable `ImportPlan` via `ImportPlanner.Plan(ImportOptions, IProgress<ImportProgress>?, CancellationToken)`. The plan records every discovered media file, complete date analysis, original and final target, explicit action, conflicts, sidecars and diagnostics. `ImportExecutor.Execute(ImportPlan, IProgress<ImportProgress>?, CancellationToken)` uses that snapshot only; it checks source/target state and never chooses another filename.
+
+Example dry-run output (illustrative):
+```text
+Plan #1 Move/NameConflictResolved: /source/photo.jpg -> /library/2024/03/photo_1.jpg; initial=/library/2024/03/photo.jpg; 2024-03-10; Exif/DateTimeOriginal; Unknown; PreferredCaptureSource
+Plan #1: delete sidecar /source/photo.xmp
+Plan Move: 1
+```
+
+Set `PhotoSorter:DateDiagnostics=true` to print all date candidates. Configure sidecar extensions using indexed configuration keys, for example `--PhotoSorter:ComplimentaryFileExtensionsToDelete:0=.xmp`. Move deletes sidecars only after the media move succeeds, never for identical duplicates. Changing settings invalidates a preview; callers can use `plan.IsCurrent(options)`. Destination directories are created during execution, not preview. The selected destination root must already exist.
+
+Exit codes: 0 success (including rule-based skips), 1 errors or partial success, 2 requires replanning, 130 cancelled. Ctrl+C and SIGTERM cancel via host shutdown. Completed operations are retained. The plan is not a transaction; concurrent changes can require replanning. Copy/move uses a verified temporary file on the destination volume and publishes without overwriting.
+
+Benchmark: run `dotnet test PhotoSorterEngineTests/PhotoSorterEngineTests.csproj -c Release --filter FullyQualifiedName~SyntheticTenThousandFilesBenchmark --logger "console;verbosity=detailed"`. The benchmark generates 10,000 tiny media files and measures planning with synthetic date results and real metadata extraction separately.
 
 ## Native FFmpeg
 

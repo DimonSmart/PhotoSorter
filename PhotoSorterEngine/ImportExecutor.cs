@@ -95,7 +95,7 @@ public sealed class ImportExecutor(IFileSystem fs)
                         output.Write(buffer, 0, n);
                     }
                     output.Flush();
-                    if (output is FileStream fileStream) fileStream.Flush(flushToDisk: true);
+                    
                 }
                 CheckSnapshot(item.Source, item.SourceSnapshot);
                 if (!io.Identical(item.Source, temp, token)) throw new StaleException("Copied data did not match source.");
@@ -147,7 +147,7 @@ public sealed class ImportExecutor(IFileSystem fs)
         catch (Exception ex) when (Recoverable(ex))
         {
             var stale = ex is StaleException || (!published && item.Destination != null &&
-                item.Action is ImportAction.Copy or ImportAction.Move && fs.File.Exists(item.Destination));
+                (item.Action is ImportAction.Copy or ImportAction.Move) && (fs.File.Exists(item.Destination) || fs.Directory.Exists(item.Destination)));
             return Result(item, published || sourceRemoved ? ImportStatus.PartialSuccess : stale ? ImportStatus.RequiresReplanning : ImportStatus.Error,
                 sourceRemoved, published, sidecars.ToImmutable(),
                 Diagnostic(item, stale ? ImportDiagnosticCode.StalePlan : ImportDiagnosticCode.ExecutionFailed, ex.Message));
