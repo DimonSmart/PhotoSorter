@@ -5,6 +5,7 @@ using PhotoSorterEngine;
 using PhotoSorterEngine.Interfaces;
 using System.IO.Abstractions;
 using Windows.Graphics;
+using Windows.Graphics.Display;
 
 namespace PhotoSorter.UI.Uno;
 
@@ -34,7 +35,12 @@ public partial class App : Application
         var page = new WorkbenchPage(vm, services.GetRequiredService<IFolderSelection>());
         window = new Window { Title = "PhotoSorter — Preview Workbench", Content = page };
         window.Activate();
-        try { window.AppWindow.Resize(new SizeInt32(Math.Clamp(vm.Settings.WindowWidth, 640, 3840), Math.Clamp(vm.Settings.WindowHeight, 480, 2160))); }
+        try
+        {
+            var display = DisplayInformation.GetForCurrentView();
+            var size = vm.Settings.WindowSizeForDisplay(display.ScreenWidthInRawPixels, display.ScreenHeightInRawPixels);
+            window.AppWindow.Resize(new SizeInt32(size.Width, size.Height));
+        }
         catch (NotSupportedException) { }
         catch (NotImplementedException) { }
         window.Closed += (_, _) =>

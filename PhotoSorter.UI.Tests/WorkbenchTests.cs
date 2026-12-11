@@ -143,6 +143,15 @@ public sealed class WorkbenchTests : IDisposable
         Create().Update(settings); Assert.Equal(settings, Store.Load());
         var vm = new WorkbenchViewModel(Planner, new Renamer(), Store); Assert.Equal(WorkbenchState.PreviewDisabled, vm.State); Assert.Null(vm.CurrentPlan);
     }
+    [Fact] public void WindowSizeFitsSmallerDisplayWithoutChangingSavedSettings()
+    {
+        var settings = Settings with { WindowWidth = 1200, WindowHeight = 800 };
+        Assert.Equal((921, 691), settings.WindowSizeForDisplay(1024, 768));
+        Assert.Equal((1200, 800), settings.WindowSizeForDisplay(1920, 1080));
+        Assert.Equal((1200, 800), settings.WindowSizeForDisplay(0, 0));
+        Assert.Equal(1200, settings.WindowWidth);
+        Assert.Equal(800, settings.WindowHeight);
+    }
     [Fact] public void UI19_CorruptSettings()
     {
         File.WriteAllText(Config, "{"); Assert.True(Store.Load().Preview);

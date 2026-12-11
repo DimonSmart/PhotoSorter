@@ -22,6 +22,17 @@ public sealed record WorkbenchSettings
     public int WindowWidth { get; init; } = 1200;
     public int WindowHeight { get; init; } = 800;
 
+    public (int Width, int Height) WindowSizeForDisplay(uint displayWidth, uint displayHeight)
+    {
+        static int Fit(int requested, int minimum, int maximum, uint displaySize)
+        {
+            var size = Math.Clamp(requested, minimum, maximum);
+            return displaySize > 0 && size > displaySize ? (int)(displaySize * 0.9) : size;
+        }
+
+        return (Fit(WindowWidth, 640, 3840, displayWidth), Fit(WindowHeight, 480, 2160, displayHeight));
+    }
+
     public ImportOptions ToOptions()
     {
         if (string.IsNullOrWhiteSpace(Source) || !Directory.Exists(Source))

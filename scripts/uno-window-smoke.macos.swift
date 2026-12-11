@@ -9,17 +9,25 @@ guard CommandLine.arguments.count == 3, let pid = Int(CommandLine.arguments[1]) 
 let path = CommandLine.arguments[2]
 let deadline = Date().addingTimeInterval(30)
 var windowID: Int?
+var windowBounds = CGRect.zero
 while Date() < deadline && windowID == nil {
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-    windowID = windows.first { window in
+    let window = windows.first { window in
         (window[kCGWindowOwnerPID as String] as? Int) == pid &&
         (window[kCGWindowLayer as String] as? Int) == 0 &&
         (((window[kCGWindowBounds as String] as? [String: Any])?["Width"] as? NSNumber)?.doubleValue ?? 0) >= 100 &&
         (((window[kCGWindowBounds as String] as? [String: Any])?["Height"] as? NSNumber)?.doubleValue ?? 0) >= 100
-    }?[kCGWindowNumber as String] as? Int
+    }
+    windowID = window?[kCGWindowNumber as String] as? Int
+    if let bounds = window?[kCGWindowBounds as String] as? CFDictionary,
+       let rect = CGRect(dictionaryRepresentation: bounds) { windowBounds = rect }
     if windowID == nil { Thread.sleep(forTimeInterval: 0.5) }
 }
 guard let id = windowID else { fatalError("No visible application window") }
+let displayBounds = CGDisplayBounds(CGMainDisplayID())
+guard !windowBounds.isEmpty, displayBounds.insetBy(dx: -1, dy: -1).contains(windowBounds) else {
+    fatalError("Application window \(windowBounds) extends outside display \(displayBounds)")
+}
 
 func colorCount(at path: String) -> Int {
 guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
