@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><IsPackable>false</IsPackable></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PhotoSorter.UI.Core/PhotoSorter.UI.Core.csproj" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <None Include="../PhotoSorterEngineTests/TestData/Canon/Canon_40D.jpg" Link="TestData/Canon_40D.jpg" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

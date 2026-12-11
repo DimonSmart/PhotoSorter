@@ -1,0 +1,161 @@
+using PhotoSorter.Workbench;
+using PhotoSorterEngine;
+using System.IO.Abstractions;
+using Xunit;
+using static PhotoSorterEngine.MediaTypeExtensions;
+
+namespace PhotoSorter.UI.Tests;
+
+public sealed class WorkbenchTests : IDisposable
+{
+    private readonly string root = Path.Combine(Path.GetTempPath(), "photosorter-ui-" + Guid.NewGuid().ToString("N"));
+    private string Source => Path.Combine(root, "source");
+    private string Destination => Path.Combine(root, "destination");
+    private string Config => Path.Combine(root, "settings.json");
+    private SettingsStore Store => new(Config);
+    private WorkbenchSettings Settings => new() { Source = Source, Destination = Destination, Culture = "en-US" };
+    private ImportPlanner Planner => new(new FileSystem(), new FileCreationDatetimeExtractor(), new Renamer());
+
+    public WorkbenchTests()
+    {
+        Directory.CreateDirectory(Source);
+        Directory.CreateDirectory(Destination);
+    }
+
+    private WorkbenchViewModel Create(Func<ImportOptions, IProgress<ImportProgress>, CancellationToken, ImportPlan>? plan = null)
+    {
+        var vm = plan == null ? new WorkbenchViewModel(Planner, new Renamer(), Store) : new WorkbenchViewModel(plan, new Renamer(), Store);
+        vm.Update(Settings);
+        return vm;
+    }
+
+    private string AddMedia()
+    {
+        var path = Path.Combine(Source, "test.jpg");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "TestData", "Canon_40D.jpg"), path);
+        return path;
+    }
+
+    [Fact] public void UI01_MissingSettings() => Assert.Equal(WorkbenchState.Initial, new WorkbenchViewModel(Planner, new Renamer(), Store).State);
+    [Fact] public void UI02_PreviewDefault() => Assert.True(Store.Load().Preview);
+    [Fact] public void UI03_OptionsMapping()
+    {
+        var options = (Settings with { Mode = ImportMode.Move, Media = MediaType.Video, Pattern = "%YYYY%", Sidecars = "xmp; .txt", Fallback = false }).ToOptions();
+        Assert.Equal(ImportMode.Move, options.Mode); Assert.Equal(MediaType.Video, options.MediaType);
+        Assert.Equal("%YYYY%", options.NamePattern); Assert.Equal("en-US", options.CultureName);
+        Assert.False(options.UseFileCreationDateIfNoExif); Assert.Equal(new[] { ".txt", ".xmp" }, options.SidecarExtensions.ToArray());
+        Assert.Equal(Source, options.SourceDirectory); Assert.Equal(Destination, options.DestinationDirectory);
+    }
+    [Fact] public void UI04_SameDirectoryAllowed()
+    {
+        var vm = Create(); vm.Update(Settings with { Destination = Source }); Assert.True(vm.CanAnalyze);
+    }
+    [Fact] public void UI05_InvalidPath()
+    {
+        var vm = Create(); vm.Update(Settings with { Source = Path.Combine(root, "missing") }); Assert.False(vm.CanAnalyze);
+    }
+    [Fact] public async Task UI06_RealPreview()
+    {
+        AddMedia(); var vm = Create(); await vm.AnalyzeAsync();
+        Assert.Equal(WorkbenchState.Ready, vm.State); Assert.Single(vm.CurrentPlan!.Items);
+    }
+    [Fact] public async Task UI07_ReadOnlyAnalysis()
+    {
+        var path = AddMedia(); var before = File.ReadAllBytes(path);
+        var vm = Create(); vm.Update(Settings with { Mode = ImportMode.Move }); await vm.AnalyzeAsync();
+        Assert.Equal(before, File.ReadAllBytes(path)); Assert.Empty(Directory.GetFileSystemEntries(Destination));
+    }
+    [Fact] public async Task UI08_Invalidate()
+    {
+        AddMedia(); var vm = Create(); await vm.AnalyzeAsync(); vm.Update(Settings with { Fallback = false });
+        Assert.Null(vm.CurrentPlan); Assert.Equal(WorkbenchState.Stale, vm.State); Assert.Empty(vm.Files);
+    }
+    [Fact] public async Task UI09_RejectStaleAsyncResult()
+    {
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = Create((o,p,t) => { entered.SetResult(); release.Wait(t); return Planner.Plan(o,p,t); });
+        var pending = vm.AnalyzeAsync();
+        try { await entered.Task.WaitAsync(TimeSpan.FromSeconds(10)); vm.Update(Settings with { Mode = ImportMode.Move }); }
+        finally { release.Set(); }
+        await pending;
+        Assert.Null(vm.CurrentPlan); Assert.Equal(WorkbenchState.Stale, vm.State);
+    }
+    [Fact] public async Task UI10_RejectParallel()
+    {
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        var vm = Create((o,p,t) => { Interlocked.Increment(ref calls); entered.TrySetResult(); release.Wait(t); return Planner.Plan(o,p,t); });
+        var pending = vm.AnalyzeAsync();
+        try { await entered.Task.WaitAsync(TimeSpan.FromSeconds(10)); Assert.False(vm.CanAnalyze); await vm.AnalyzeAsync(); }
+        finally { release.Set(); }
+        await pending; Assert.Equal(1, calls);
+    }
+    [Fact] public async Task UI11_Cancel()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = Create((o,p,t) => { entered.SetResult(); t.WaitHandle.WaitOne(); t.ThrowIfCancellationRequested(); return Planner.Plan(o,p,t); });
+        var pending = vm.AnalyzeAsync();
+        try { await entered.Task.WaitAsync(TimeSpan.FromSeconds(10)); } finally { vm.Cancel(); }
+        await pending; Assert.Equal(WorkbenchState.Cancelled, vm.State); Assert.Null(vm.CurrentPlan);
+    }
+    [Fact] public async Task UI12_Error()
+    {
+        var vm = Create((o,p,t) => throw new IOException("test failure")); await vm.AnalyzeAsync();
+        Assert.Equal(WorkbenchState.Failed, vm.State); Assert.Contains("test failure", vm.Message);
+    }
+    [Fact] public async Task UI13_Statistics()
+    {
+        AddMedia(); var vm = Create(); await vm.AnalyzeAsync();
+        Assert.Contains("Discovered 1", vm.Summary); Assert.Contains("Copy 1", vm.Summary);
+        Assert.Equal(1, vm.CurrentPlan!.Statistics[ImportAction.Copy]);
+    }
+    [Fact] public async Task UI14_FilterFolder()
+    {
+        AddMedia(); var vm = Create(); await vm.AnalyzeAsync(); var summary = vm.Summary;
+        vm.Folder = vm.Folders[1]; Assert.Empty(vm.Files); vm.Folder = vm.Folders[0].Children[0];
+        Assert.Single(vm.Files); Assert.Equal(summary, vm.Summary);
+    }
+    [Fact] public async Task UI15_Selection()
+    {
+        var path = AddMedia(); var vm = Create(); await vm.AnalyzeAsync(); vm.Selected = vm.Files[0];
+        Assert.Contains(path, vm.Properties); vm.Selected = null; Assert.Equal("Select a file", vm.Properties);
+    }
+    [Fact] public async Task UI16_DateCandidates()
+    {
+        AddMedia(); var vm = Create(); await vm.AnalyzeAsync(); vm.Selected = vm.Files[0];
+        var selected = vm.Selected.Item.DateAnalysis!.Selected!;
+        Assert.Contains(selected.TagName, vm.Dates); Assert.Contains("SELECTED", vm.Dates);
+        foreach (var candidate in vm.Selected.Item.DateAnalysis.Candidates) Assert.Contains(candidate.TagName, vm.Dates);
+    }
+    [Fact] public async Task UI17_Unassigned()
+    {
+        File.WriteAllText(Path.Combine(Source,"invalid.jpg"), "invalid"); var vm = Create();
+        vm.Update(Settings with { Fallback = false }); await vm.AnalyzeAsync();
+        vm.Folder = vm.Folders[1]; Assert.Single(vm.Files); Assert.Null(vm.Files[0].Item.Destination);
+    }
+    [Fact] public void UI18_Restore()
+    {
+        var settings = Settings with { Preview = false, LeftWidth = .3, RightWidth = .25, Sidecars = "xmp", Mode = ImportMode.Move, WindowWidth = 1000 };
+        Create().Update(settings); Assert.Equal(settings, Store.Load());
+        var vm = new WorkbenchViewModel(Planner, new Renamer(), Store); Assert.Equal(WorkbenchState.PreviewDisabled, vm.State); Assert.Null(vm.CurrentPlan);
+    }
+    [Fact] public void UI19_CorruptSettings()
+    {
+        File.WriteAllText(Config, "{"); Assert.True(Store.Load().Preview);
+    }
+    [Fact] public async Task UI20_PreviewDisabledDoesNotExecute()
+    {
+        var path = AddMedia(); var vm = Create(); vm.Update(Settings with { Preview = false, Mode = ImportMode.Move });
+        Assert.True(File.Exists(path)); await vm.AnalyzeAsync();
+        Assert.True(File.Exists(path)); Assert.Empty(Directory.GetFileSystemEntries(Destination));
+        Assert.Equal(WorkbenchState.PreviewDisabled, vm.State);
+    }
+    [Fact] public async Task EmptyPlanIsSuccessful()
+    {
+        var vm = Create(); await vm.AnalyzeAsync(); Assert.Equal(WorkbenchState.Empty, vm.State); Assert.Empty(vm.Files);
+    }
+
+    public void Dispose() => Directory.Delete(root, true);
+}
