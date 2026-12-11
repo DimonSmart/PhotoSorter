@@ -5,10 +5,10 @@ version=9.1
 sha256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 root="$(cd "$(dirname "$0")/.." && pwd)"
 case "$(uname -s):$(uname -m)" in
-  Linux:x86_64) rid=linux-x64; extra=(); suffix="" ;;
-  Darwin:arm64) rid=osx-arm64; extra=(); suffix="" ;;
+  Linux:x86_64) rid=linux-x64; suffix="" ;;
+  Darwin:arm64) rid=osx-arm64; suffix="" ;;
   Darwin:x86_64) echo "Intel macOS is not a supported PhotoSorter target" >&2; exit 1 ;;
-  MINGW*:x86_64|MSYS*:x86_64) rid=win-x64; extra=(--disable-pthreads --enable-w32threads --extra-ldflags=-static-libgcc); suffix=".exe" ;;
+  MINGW*:x86_64|MSYS*:x86_64) rid=win-x64; suffix=".exe" ;;
   *) echo "Unsupported native FFmpeg build host" >&2; exit 1 ;;
 esac
 work="$(mktemp -d)"
@@ -29,7 +29,10 @@ options=(--enable-static --disable-shared --disable-autodetect --disable-ffplay 
   --disable-protocols --enable-protocol=file,pipe --disable-filters
   --enable-filter=scale,format,null,buffer,buffersink,abuffer,abuffersink,anull,aresample,trim,atrim,setpts,asetpts
   --disable-x86asm)
-./configure --prefix="$work/install" "${options[@]}" "${extra[@]}"
+if [[ "$rid" == win-x64 ]]; then
+  options+=(--disable-pthreads --enable-w32threads --extra-ldflags=-static-libgcc)
+fi
+./configure --prefix="$work/install" "${options[@]}"
 make -j "${FFMPEG_JOBS:-4}"
 make install
 target="$root/PhotoSorterEngine/FFmpeg/$rid"
@@ -42,12 +45,12 @@ done
 for tool in ffmpeg ffprobe; do
   cp "$work/install/bin/$tool$suffix" "$target/$tool$suffix"
   chmod +x "$target/$tool$suffix"
-  "$target/$tool$suffix" -version | head -n 1
+  "$target/$tool$suffix" -version
 done
 cp "$work/$archive" COPYING.LGPLv2.1 LICENSE.md config.h "$target/"
 cp "$root/scripts/build-ffmpeg.sh" "$target/build-ffmpeg.sh"
 {
   printf 'Source: %s\nSHA256: %s\nRID: %s\n' "$url" "$sha256" "$rid"
-  printf 'Configure: '; printf '%q ' "${options[@]}" "${extra[@]}"; printf '\n'
+  printf 'Configure: '; printf '%q ' "${options[@]}"; printf '\n'
 } > "$target/distribution-source.txt"
 echo "Built FFmpeg $version tools for $rid in $target"

@@ -45,7 +45,11 @@ jobs:
           bash scripts/build-ffmpeg.sh
       - name: Native FFmpeg (macOS)
         if: runner.os == 'macOS'
-        run: bash scripts/build-ffmpeg.sh
+        run: |
+          bash scripts/build-ffmpeg.sh
+          test -x PhotoSorterEngine/FFmpeg/osx-arm64/ffmpeg
+          test -x PhotoSorterEngine/FFmpeg/osx-arm64/ffprobe
+          test -s PhotoSorterEngine/FFmpeg/osx-arm64/distribution-source.txt
       - name: Resolve version
         id: version
         shell: pwsh
