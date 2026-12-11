@@ -77,7 +77,7 @@ internal static class PreviewImages
             }
         }
         if (Path.GetExtension(request.Path).Equals(".heic", StringComparison.OrdinalIgnoreCase))
-            return DecodeVideo(request.Path);
+            return DecodeVideo(request.Path, request.MaxPixels);
         return null;
     }
 

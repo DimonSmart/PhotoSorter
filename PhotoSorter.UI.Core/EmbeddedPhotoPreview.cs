@@ -39,7 +39,7 @@ public static class EmbeddedPhotoPreview
                 var n = U32(entry[4..]);
                 if (tag == 330 && type == 4 && n is > 0 and <= 32)
                 {
-                    if (n == 1) if (queue.Count < 64) queue.Enqueue(U32(entry[8..]));
+                    if (n == 1) { if (queue.Count < 64) queue.Enqueue(U32(entry[8..])); }
                     else
                     {
                         var at = U32(entry[8..]);

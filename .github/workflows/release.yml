@@ -95,37 +95,7 @@ jobs:
           # The verified upstream tag contains d5873be583ada9e1fb887e2fe8dcfd4b12e0efcd.
           $source = Get-Content -Raw scripts/build-ffmpeg.sh
           $fixed = @()
-          if ($version -eq '9.1' -and $source -match '(?m)^sha256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ffmpeg-native-audit
-          path: ffmpeg-nvd-audit.json
-  publish:
-    needs: [verify, package, native-audit]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - name: Require owner-selected license
-        run: test -s LICENSE
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: packages-*
-          merge-multiple: true
-          path: release
-      - name: Verify all eight archives and checksums
-        run: |
-          cd release
-          test "$(find . -maxdepth 1 -name '*.sha256' | wc -l)" -eq 8
-          sha256sum --check *.sha256
-      - name: Publish verified artifacts and generated release notes
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes --title "PhotoSorter $GITHUB_REF_NAME"
-) {
+          if ($version -eq '9.1' -and $source -match '(?m)^sha256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433$') {
             $fixed = @('CVE-2025-25468','CVE-2025-25469')
           }
           $unresolved = @($report.vulnerabilities | Where-Object { $_.cve.id -notin $fixed })
