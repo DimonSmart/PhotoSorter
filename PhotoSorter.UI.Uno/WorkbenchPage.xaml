@@ -125,10 +125,11 @@
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
-                        <ScrollViewer x:Name="TableScroll" Visibility="Collapsed" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" HorizontalContentAlignment="Left" VerticalContentAlignment="Stretch">
-                            <Grid Width="1100">
-                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                                <Grid Background="{ThemeResource SystemControlBackgroundBaseLowBrush}" Padding="4,0">
+                        <ListView x:Name="FileList" Visibility="Collapsed" SelectionMode="Single" SelectionChanged="FileSelected" DoubleTapped="OpenPhoto"
+                                  ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                  ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <ListView.Header>
+                                <Grid Width="1092" HorizontalAlignment="Left" Background="{ThemeResource SystemControlBackgroundBaseLowBrush}" Padding="4,0">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="64"/><ColumnDefinition Width="170"/><ColumnDefinition Width="100"/><ColumnDefinition Width="170"/><ColumnDefinition Width="250"/><ColumnDefinition Width="130"/><ColumnDefinition Width="100"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="Thumb" VerticalAlignment="Center"/>
 <Button Grid.Column="1" Content="File name" Tag="Name" Click="ColumnSort" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"/>
@@ -139,15 +140,15 @@
 <Button Grid.Column="6" Content="Status" Tag="Status" Click="ColumnSort" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"/>
 <Button Grid.Column="7" Content="Size" Tag="Size" Click="ColumnSort" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"/>
                                 </Grid>
-                                <ListView x:Name="FileList" Grid.Row="1" SelectionMode="Single" SelectionChanged="FileSelected" DoubleTapped="OpenPhoto">
-                                    <ListView.ItemContainerStyle>
-                                        <Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/></Style>
-                                    </ListView.ItemContainerStyle>
-                                    <ListView.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid Padding="4,2" MinHeight="46">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="64"/><ColumnDefinition Width="170"/><ColumnDefinition Width="100"/><ColumnDefinition Width="170"/><ColumnDefinition Width="250"/><ColumnDefinition Width="130"/><ColumnDefinition Width="100"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions>
-                                                <local:PreviewThumbnail Row="{Binding}" Width="48" Height="42" PixelLimit="256"/>
+                            </ListView.Header>
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Padding" Value="0"/></Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Width="1092" Padding="4,2" MinHeight="46">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="64"/><ColumnDefinition Width="170"/><ColumnDefinition Width="100"/><ColumnDefinition Width="170"/><ColumnDefinition Width="250"/><ColumnDefinition Width="130"/><ColumnDefinition Width="100"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions>
+                                        <local:PreviewThumbnail Row="{Binding}" Width="48" Height="42" PixelLimit="256"/>
 <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="4,0"/>
 <TextBlock Grid.Column="2" Text="{Binding Date}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="4,0"/>
 <TextBlock Grid.Column="3" Text="{Binding DateSource}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="4,0"/>
@@ -155,12 +156,10 @@
 <TextBlock Grid.Column="5" Text="{Binding Action}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="4,0"/>
 <TextBlock Grid.Column="6" Text="{Binding Attention}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="4,0"/>
 <TextBlock Grid.Column="7" Text="{Binding Size}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="4,0"/>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListView.ItemTemplate>
-                                </ListView>
-                            </Grid>
-                        </ScrollViewer>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
                         <Border x:Name="PreviewNotice" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" Padding="16">
                             <TextBlock Text="{Binding PreviewMessage}" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>

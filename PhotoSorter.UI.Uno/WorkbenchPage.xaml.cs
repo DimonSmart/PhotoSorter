@@ -228,7 +228,7 @@ public sealed partial class WorkbenchPage : Page
         {
             bool grid = vm.View == PreviewView.Grid;
             GridFiles.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
-            TableScroll.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
+            FileList.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
             GridButton.IsEnabled = !grid; TableButton.IsEnabled = grid;
             if (grid)
             {
