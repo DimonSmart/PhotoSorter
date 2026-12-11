@@ -12,7 +12,10 @@ public partial class App : Application
 {
     private Window? window;
     private ServiceProvider? services;
-    public App() => InitializeComponent();
+    public App()
+    {
+        Resources.MergedDictionaries.Add(new Microsoft.UI.Xaml.Controls.XamlControlsResources());
+    }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {

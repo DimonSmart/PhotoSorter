@@ -2,6 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0-desktop</TargetFramework>
     <OutputType>Exe</OutputType>
+    <IsUnoHead>true</IsUnoHead>
     <ApplicationTitle>PhotoSorter</ApplicationTitle>
     <ApplicationId>com.dimonsmart.photosorter</ApplicationId>
     <UnoFeatures>Skia</UnoFeatures>
