@@ -20,27 +20,27 @@
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBlock Text="Source" VerticalAlignment="Center"/>
-                    <TextBox x:Name="SourceBox" Grid.Column="1" TextChanged="ConfigurationChanged" PlaceholderText="Source directory" />
-                    <Button Grid.Column="2" Content="Browse…" Click="BrowseSource"/>
+                    <TextBox x:Name="SourceBox" IsEnabled="{Binding CanEditConfiguration}" Grid.Column="1" TextChanged="ConfigurationChanged" PlaceholderText="Source directory" />
+                    <Button Grid.Column="2" Content="Browse…" Click="BrowseSource" IsEnabled="{Binding CanEditConfiguration}"/>
                 </Grid>
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBlock Text="Destination" VerticalAlignment="Center"/>
-                    <TextBox x:Name="DestinationBox" Grid.Column="1" TextChanged="ConfigurationChanged" PlaceholderText="Destination directory"/>
-                    <Button Grid.Column="2" Content="Browse…" Click="BrowseDestination"/>
+                    <TextBox x:Name="DestinationBox" IsEnabled="{Binding CanEditConfiguration}" Grid.Column="1" TextChanged="ConfigurationChanged" PlaceholderText="Destination directory"/>
+                    <Button Grid.Column="2" Content="Browse…" Click="BrowseDestination" IsEnabled="{Binding CanEditConfiguration}"/>
                 </Grid>
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <ComboBox x:Name="ModeBox" Header="Operation" HorizontalAlignment="Stretch" SelectionChanged="ConfigurationChanged"/>
-                    <TextBox x:Name="PatternBox" Grid.Column="1" Header="Folder pattern" TextChanged="ConfigurationChanged"/>
-                    <ComboBox x:Name="PresetBox" Grid.Column="2" Header="Presets" HorizontalAlignment="Stretch" SelectionChanged="PresetChanged"/>
-                    <ComboBox x:Name="MediaBox" Grid.Column="3" Header="Media type" SelectionChanged="ConfigurationChanged"/>
-                    <Button Grid.Column="4" Content="Settings…" VerticalAlignment="Bottom" Click="OpenSettings"/>
+                    <ComboBox x:Name="ModeBox" IsEnabled="{Binding CanEditConfiguration}" Header="Operation" HorizontalAlignment="Stretch" SelectionChanged="ConfigurationChanged"/>
+                    <TextBox x:Name="PatternBox" IsEnabled="{Binding CanEditConfiguration}" Grid.Column="1" Header="Folder pattern" TextChanged="ConfigurationChanged"/>
+                    <ComboBox x:Name="PresetBox" IsEnabled="{Binding CanEditConfiguration}" Grid.Column="2" Header="Presets" HorizontalAlignment="Stretch" SelectionChanged="PresetChanged"/>
+                    <ComboBox x:Name="MediaBox" IsEnabled="{Binding CanEditConfiguration}" Grid.Column="3" Header="Media type" SelectionChanged="ConfigurationChanged"/>
+                    <Button Grid.Column="4" Content="Settings…" VerticalAlignment="Bottom" Click="OpenSettings" IsEnabled="{Binding CanEditConfiguration}"/>
                 </Grid>
                 <TextBlock Text="{Binding Example}" TextWrapping="Wrap" FontSize="12"/>
                 <StackPanel Orientation="Horizontal" Spacing="12">
-                    <CheckBox x:Name="FallbackBox" Content="File creation fallback" Checked="ConfigurationChanged" Unchecked="ConfigurationChanged"/>
-                    <CheckBox x:Name="PreviewBox" Content="Preview" Checked="ConfigurationChanged" Unchecked="ConfigurationChanged"/>
+                    <CheckBox x:Name="FallbackBox" IsEnabled="{Binding CanEditConfiguration}" Content="File creation fallback" Checked="ConfigurationChanged" Unchecked="ConfigurationChanged"/>
+                    <CheckBox x:Name="PreviewBox" IsEnabled="{Binding CanEditConfiguration}" Content="Preview" Checked="ConfigurationChanged" Unchecked="ConfigurationChanged"/>
                     <Button Content="Analyze" Command="{Binding AnalyzeCommand}"/>
                 </StackPanel>
                 <TextBlock Text="{Binding Validation}" TextWrapping="Wrap" FontSize="12"/>
@@ -63,7 +63,7 @@
                 </Grid.ColumnDefinitions>
                 <Grid RowSpacing="4">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <TextBlock Style="{StaticResource SectionHeader}" Text="Destination folders"/>
+                    <TextBlock Style="{StaticResource SectionHeader}" x:Name="FolderHeader" Text="Destination folders"/>
                     <TreeView x:Name="FolderTree" Grid.Row="1" SelectionMode="Single" ItemInvoked="FolderInvoked"/>
                 </Grid>
                 <Thumb Grid.Column="1" DragDelta="LeftDragged" Background="{ThemeResource SystemControlForegroundBaseLowBrush}" HorizontalAlignment="Stretch"/>
@@ -179,7 +179,7 @@
                     <Pivot x:Name="DetailsPivot" Grid.Row="3">
                         <PivotItem>
                             <PivotItem.Header><TextBlock Text="Properties" FontSize="14"/></PivotItem.Header>
-                            <ScrollViewer><TextBlock Text="{Binding Properties}" TextWrapping="Wrap"/></ScrollViewer>
+                            <ScrollViewer><StackPanel Spacing="8"><Button Content="Copy details" Click="CopyDetails"/><TextBlock Text="{Binding Properties}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/></StackPanel></ScrollViewer>
                         </PivotItem>
                         <PivotItem>
                             <PivotItem.Header><TextBlock x:Name="DatesHeader" Text="Dates" FontSize="14"/></PivotItem.Header>
@@ -192,11 +192,11 @@
         <Grid Grid.Row="3" ColumnSpacing="8">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <StackPanel Spacing="3">
-                <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding Status}" TextWrapping="Wrap"/>
                 <ProgressBar x:Name="AnalysisProgress" Visibility="Collapsed"/>
             </StackPanel>
             <Button Grid.Column="1" Content="Cancel" Command="{Binding CancelCommand}"/>
-            <Button Grid.Column="2" Content="Execute" IsEnabled="False" ToolTipService.ToolTip="Execution will be available in stage 6"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6"><Button Content="Execute" Command="{Binding ExecuteCommand}"/><Button x:Name="NextImportButton" Content="Next import" Command="{Binding NextImportCommand}" Visibility="Collapsed"/></StackPanel>
         </Grid>
         <Grid x:Name="ViewerOverlay" Grid.RowSpan="4" Visibility="Collapsed"
               Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" KeyDown="ViewerKeyDown" Padding="12" RowSpacing="8">

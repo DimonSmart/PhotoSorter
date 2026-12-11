@@ -48,9 +48,10 @@ public sealed partial class WorkbenchPage : Page
             if (e.PropertyName == nameof(vm.Selected)) { SyncSelection(); UpdateDetails(); if (ViewerOverlay.Visibility == Visibility.Visible) UpdateViewer(); }
             if (e.PropertyName == nameof(vm.PreviewMessage)) UpdateNotice();
             if (e.PropertyName is nameof(vm.Progress) or nameof(vm.IsAnalyzing)) UpdateProgress();
+            if (e.PropertyName is nameof(vm.IsShowingResults) or nameof(vm.State)) UpdateResultMode();
         };
         initialized = true;
-        SyncFiles(); UpdateDetails(); UpdateNotice();
+        SyncFiles(); UpdateDetails(); UpdateNotice(); UpdateResultMode();
         Loaded += WorkbenchLoaded;
     }
 
@@ -136,7 +137,7 @@ public sealed partial class WorkbenchPage : Page
 
     private void ConfigurationChanged(object sender, RoutedEventArgs e)
     {
-        if (!initialized) return;
+        if (!initialized || !vm.CanEditConfiguration) return;
         vm.Update(vm.Settings with
         {
             Source = SourceBox.Text, Destination = DestinationBox.Text, Pattern = PatternBox.Text,
@@ -161,7 +162,7 @@ public sealed partial class WorkbenchPage : Page
         try
         {
             PickerError.Text = "";
-            if (await picker.PickAsync() is { Length: > 0 } path) box.Text = path;
+            if (await picker.PickAsync() is { Length: > 0 } path && vm.CanEditConfiguration) box.Text = path;
             vm.RefreshValidation();
         }
         catch (Exception ex) { PickerError.Text = ex.Message; }
@@ -176,8 +177,22 @@ public sealed partial class WorkbenchPage : Page
         body.Children.Add(new TextBlock { Text = "Move may delete matching source sidecars. Copy does not delete them.", TextWrapping = TextWrapping.Wrap });
         body.Children.Add(new TextBlock { Text = "Markers: %YYYY%, %MM%, %MMM%, %MMM_ENG%, %MMMM%, %MMMM_ENG%, %MMMM_ENG_LOWER%, %d%, %dd%, %Comment% (existing folder comment).", TextWrapping = TextWrapping.Wrap });
         var dialog = new ContentDialog { Title = "Import settings", Content = body, PrimaryButtonText = "Save", CloseButtonText = "Cancel", XamlRoot = XamlRoot };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary && vm.CanEditConfiguration)
             vm.Update(vm.Settings with { Culture = culture.Text, Sidecars = sidecars.Text });
+    }
+
+    private void UpdateResultMode()
+    {
+        FolderHeader.Text = vm.IsShowingResults ? "Result categories" : "Destination folders";
+        FilterBox.Visibility = vm.IsShowingResults ? Visibility.Collapsed : Visibility.Visible;
+        NextImportButton.Visibility = vm.IsShowingResults ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void CopyDetails(object sender, RoutedEventArgs e)
+    {
+        var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        data.SetText(vm.Selected == null ? vm.Status + "\n" + vm.Summary : vm.Properties);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
     }
 
     private void RebuildTree()

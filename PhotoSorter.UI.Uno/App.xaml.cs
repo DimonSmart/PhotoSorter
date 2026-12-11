@@ -29,7 +29,7 @@ public partial class App : Application
             .AddSingleton(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_SETTINGS_PATH"))
                 ? SettingsStore.Default() : new SettingsStore(Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_SETTINGS_PATH")!))
             .AddSingleton<IFolderSelection, DesktopFolderSelection>()
-            .AddSingleton<WorkbenchViewModel>(s => new(s.GetRequiredService<ImportPlanner>(), s.GetRequiredService<IRenamer>(), s.GetRequiredService<SettingsStore>()))
+            .AddSingleton<WorkbenchViewModel>(s => new(s.GetRequiredService<ImportPlanner>(), s.GetRequiredService<ImportExecutor>(), s.GetRequiredService<IRenamer>(), s.GetRequiredService<SettingsStore>()))
             .BuildServiceProvider();
         var vm = services.GetRequiredService<WorkbenchViewModel>();
         var page = new WorkbenchPage(vm, services.GetRequiredService<IFolderSelection>());
@@ -57,9 +57,29 @@ public partial class App : Application
             var size = window.AppWindow.Size;
             File.WriteAllText(marker + ".window", FormattableString.Invariant($"window={size.Width}x{size.Height} display={display.ScreenWidthInRawPixels}x{display.ScreenHeightInRawPixels} scale={display.RawPixelsPerViewPixel}"));
         }
+        bool closePrompt = false;
+        window.AppWindow.Closing += async (_, closing) =>
+        {
+            if (!vm.IsAnalyzing) return;
+            closing.Cancel = true;
+            if (closePrompt) return;
+            closePrompt = true;
+            try
+            {
+                var dialog = new Microsoft.UI.Xaml.Controls.ContentDialog
+                {
+                    Title = "Operation in progress", Content = "Continue the operation or cancel and close after it finishes safely?",
+                    PrimaryButtonText = "Cancel and close", CloseButtonText = "Continue", XamlRoot = page.XamlRoot
+                };
+                if (await dialog.ShowAsync() != Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary) return;
+                vm.Cancel();
+                await vm.WaitForIdleAsync();
+                window.Close();
+            }
+            finally { closePrompt = false; }
+        };
         window.Closed += (_, _) =>
         {
-            vm.Cancel();
             try
             {
                 var size = window.AppWindow.Size;
