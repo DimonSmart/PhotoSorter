@@ -1,0 +1,13 @@
+<Project Sdk="Uno.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-desktop</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ApplicationTitle>PhotoSorter</ApplicationTitle>
+    <ApplicationId>com.dimonsmart.photosorter</ApplicationId>
+    <UnoFeatures>Skia</UnoFeatures>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PhotoSorter.UI.Core/PhotoSorter.UI.Core.csproj" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+  </ItemGroup>
+</Project>
