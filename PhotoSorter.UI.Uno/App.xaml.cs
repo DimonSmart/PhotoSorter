@@ -44,9 +44,18 @@ public partial class App : Application
                 var display = DisplayInformation.GetForCurrentView();
                 var size = vm.Settings.WindowSizeForDisplay(display.ScreenWidthInRawPixels, display.ScreenHeightInRawPixels);
                 window.AppWindow.Resize(new SizeInt32(size.Width, size.Height));
+                var marker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_LAYOUT_MARKER");
+                if (!string.IsNullOrEmpty(marker))
+                    _ = RecordWindowLayout(marker, display);
             }
             catch (NotSupportedException) { }
             catch (NotImplementedException) { }
+        }
+        async Task RecordWindowLayout(string marker, DisplayInformation display)
+        {
+            await Task.Delay(4000);
+            var size = window.AppWindow.Size;
+            File.WriteAllText(marker + ".window", FormattableString.Invariant($"window={size.Width}x{size.Height} display={display.ScreenWidthInRawPixels}x{display.ScreenHeightInRawPixels} scale={display.RawPixelsPerViewPixel}"));
         }
         window.Closed += (_, _) =>
         {

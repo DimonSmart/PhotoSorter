@@ -82,6 +82,7 @@ try {
     if ($IsMacOS) {
         New-Item -ItemType Directory -Force TestResults | Out-Null
         Write-Host "Workbench layout: $(Wait-Marker $layoutMarker 30)"
+        Write-Host "Native window: $(Wait-Marker "$layoutMarker.window" 30)"
         & swift scripts/uno-window-smoke.macos.swift $appId TestResults/uno-window-macos.png
         if ($LASTEXITCODE) { throw "macOS window rendering check failed ($LASTEXITCODE)" }
     }
