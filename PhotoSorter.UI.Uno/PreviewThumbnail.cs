@@ -13,12 +13,14 @@ internal sealed record ImageRequest(string Path, FileSnapshot Snapshot, bool Pho
 
 internal static class PreviewImages
 {
-    private static readonly ThumbnailCache<ImageRequest, byte[]> cache = new(Decode, 192, 3);
+    private static readonly ThumbnailCache<ImageRequest, byte[]> cache = new(Decode, 192, 3, 64L * 1024 * 1024, data => data.LongLength);
+    private const int ViewerLimit = 4096;
+    private const long MaximumDecodedPixels = 20_000_000;
 
     public static async Task<BitmapImage?> LoadAsync(FileRow row, int limit, CancellationToken token)
     {
         if (row.Item.SourceSnapshot is not { } snapshot || row.Item.Reason == ImportReason.InvalidPath) return null;
-        var data = await cache.LoadAsync(new(row.ImagePath, snapshot, row.IsPhoto, limit), token, limit > 0);
+        var data = await cache.LoadAsync(new(row.ImagePath, snapshot, row.IsPhoto, limit > 0 ? Math.Min(limit, ViewerLimit) : ViewerLimit), token, limit > 0);
         token.ThrowIfCancellationRequested();
         if (data is null) return null;
         using var memory = new MemoryStream(data, writable: false);
@@ -65,6 +67,7 @@ internal static class PreviewImages
             var size = codec.GetScaledDimensions((float)request.MaxPixels / Math.Max(info.Width, info.Height));
             info = new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         }
+        if (info.Width <= 0 || info.Height <= 0 || (long)info.Width * info.Height > MaximumDecodedPixels) return null;
         var decoded = SKBitmap.Decode(codec, info);
         if (decoded is null || codec.EncodedOrigin == SKEncodedOrigin.TopLeft) return decoded;
         using (decoded)

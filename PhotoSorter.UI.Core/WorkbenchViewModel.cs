@@ -50,6 +50,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     private readonly IRenamer renamer;
     private readonly SettingsStore store;
     private WorkbenchSettings settings;
+    private bool settingsDirty;
     private CancellationTokenSource? active;
     private long revision;
     private ImportPlan? currentPlan;
@@ -122,6 +123,12 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         bool affectsPlan = settings with { LeftWidth = next.LeftWidth, RightWidth = next.RightWidth,
             WindowWidth = next.WindowWidth, WindowHeight = next.WindowHeight } != next;
         settings = next;
+        settingsDirty = true;
+        if (!affectsPlan)
+        {
+            OnPropertyChanged(nameof(Settings));
+            return;
+        }
         if (affectsPlan)
         {
             revision++;
@@ -134,9 +141,15 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         if (!IsAnalyzing && !next.Preview && !IsShowingResults) State = WorkbenchState.PreviewDisabled;
         else if (!IsAnalyzing && next.Preview && State == WorkbenchState.PreviewDisabled)
             State = CurrentPlan == null ? WorkbenchState.Initial : CurrentPlan.Items.IsEmpty ? WorkbenchState.Empty : WorkbenchState.Ready;
-        try { store.Save(next); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Message = "Settings: " + ex.Message; }
+        FlushSettings();
         Notify();
+    }
+
+    public void FlushSettings()
+    {
+        if (!settingsDirty) return;
+        try { store.Save(settings); settingsDirty = false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Message = "Settings: " + ex.Message; }
     }
 
     public void RefreshValidation() => Notify();

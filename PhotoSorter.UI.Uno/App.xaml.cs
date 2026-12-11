@@ -36,6 +36,15 @@ public partial class App : Application
         window = new Window { Title = "PhotoSorter — Preview Workbench", Content = page };
         page.Loaded += RestoreWindowSize;
         window.Activated += (_, _) => vm.RefreshValidation();
+        var settingsTimer = page.DispatcherQueue.CreateTimer();
+        settingsTimer.Interval = TimeSpan.FromMilliseconds(500);
+        settingsTimer.Tick += (_, _) => { settingsTimer.Stop(); vm.FlushSettings(); };
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(vm.Settings)) return;
+            settingsTimer.Stop();
+            settingsTimer.Start();
+        };
         window.Activate();
         void RestoreWindowSize(object sender, RoutedEventArgs eventArgs)
         {
@@ -85,6 +94,7 @@ public partial class App : Application
         }
         window.Closed += (_, _) =>
         {
+            settingsTimer.Stop();
             try
             {
                 var size = window.AppWindow.Size;
@@ -93,6 +103,7 @@ public partial class App : Application
             }
             catch (NotSupportedException) { }
             catch (NotImplementedException) { }
+            finally { settingsTimer.Stop(); vm.FlushSettings(); }
         };
     }
 }
