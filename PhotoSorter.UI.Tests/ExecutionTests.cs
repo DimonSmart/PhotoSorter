@@ -199,9 +199,39 @@ public sealed class ExecutionTests : IDisposable
     }
 
     [Fact]
+    public async Task EX12_CompletedMovesSurviveCancellation()
+    {
+        Add("a.jpg"); Add("b.jpg");
+        var firstCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = Create(false, ImportMode.Move, execute: (p,r,t) =>
+            Executor.Execute(p, new InlineProgress(progress =>
+            {
+                r.Report(progress);
+                if (progress.Processed == 1) { firstCompleted.TrySetResult(); t.WaitHandle.WaitOne(); }
+            }), t));
+        var pending = vm.ExecuteAsync();
+        try { await firstCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10)); }
+        finally { vm.Cancel(); }
+        await pending;
+        var result = vm.LastResult!;
+        Assert.True(result.Cancelled);
+        var moved = Assert.Single(result.Items.Where(i => i.Status == ImportStatus.Moved));
+        var cancelled = Assert.Single(result.Items.Where(i => i.Status == ImportStatus.Cancelled));
+        Assert.False(File.Exists(moved.Source));
+        Assert.True(File.Exists(moved.Destination));
+        Assert.True(File.Exists(cancelled.Source));
+    }
+
+    private sealed class InlineProgress(Action<ImportProgress> report) : IProgress<ImportProgress>
+    {
+        public void Report(ImportProgress p) => report(p);
+    }
+
+    [Fact]
     public async Task EX13_PartialSuccessIsExplicit()
     {
         var source = Add();
+        Add("second.jpg");
         var sidecar = Path.ChangeExtension(source, ".xmp");
         File.WriteAllText(sidecar, "metadata");
         var fs = new FileSystem();
@@ -217,7 +247,8 @@ public sealed class ExecutionTests : IDisposable
         vm.Update(vm.Settings with { Sidecars = "xmp" });
         await vm.AnalyzeAsync();
         await vm.ExecuteAsync();
-        var row = Assert.Single(vm.Files);
+        var row = Assert.Single(vm.Files.Where(r => r.Result?.Status == ImportStatus.PartialSuccess));
+        Assert.Contains(vm.Files, r => r.Result?.Status == ImportStatus.Moved);
         Assert.Equal(ImportStatus.PartialSuccess, row.Result!.Status);
         Assert.True(row.HasError);
         vm.Selected = row;
@@ -270,6 +301,11 @@ public sealed class ExecutionTests : IDisposable
         Assert.Empty(vm.Files);
         vm.Folder = rootNode;
         Assert.Equal(2, vm.Files.Count);
+        vm.CloseResults();
+        Assert.Null(vm.LastResult);
+        Assert.Empty(vm.Files);
+        Assert.Equal(WorkbenchState.Initial, vm.State);
+        Assert.False(vm.CanExecute);
     }
 
     [Fact]

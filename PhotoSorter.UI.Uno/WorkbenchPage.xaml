@@ -196,7 +196,7 @@
                 <ProgressBar x:Name="AnalysisProgress" Visibility="Collapsed"/>
             </StackPanel>
             <Button Grid.Column="1" Content="Cancel" Command="{Binding CancelCommand}"/>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6"><Button x:Name="ExecuteButton" Content="Execute" Command="{Binding ExecuteCommand}"/><Button x:Name="NextImportButton" Content="Next import" Command="{Binding NextImportCommand}" Visibility="Collapsed"/></StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6"><Button x:Name="ExecuteButton" Content="Execute" Command="{Binding ExecuteCommand}"/><Button x:Name="NextImportButton" Content="Next import" Command="{Binding NextImportCommand}" Visibility="Collapsed"/><Button x:Name="CloseResultsButton" Content="Close results" Command="{Binding CloseResultsCommand}" Visibility="Collapsed"/></StackPanel>
         </Grid>
         <Grid x:Name="ViewerOverlay" Grid.RowSpan="4" Visibility="Collapsed"
               Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" KeyDown="ViewerKeyDown" Padding="12" RowSpacing="8">

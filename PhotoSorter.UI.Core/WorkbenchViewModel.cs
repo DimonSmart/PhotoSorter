@@ -35,10 +35,10 @@ public sealed record FileRow(ImportItem Item, ImportItemResult? Result = null)
     public string DateSource => Item.DateAnalysis?.Selected is { } c ? $"{c.Source} / {c.TagName}" : "—";
     public string Destination => Result is null ? Item.Destination ?? "Unassigned" : Result.Destination ?? "Not placed";
     public string ImagePath => Result?.Destination ?? Item.Source;
-    public string Action => Result?.Status.ToString() ?? Item.Action.ToString();
+    public string Action => Item.Action.ToString();
     public bool HasWarning => Item.NameConflictResolved || (Result?.Diagnostics ?? Item.Diagnostics).Any(d => !d.IsError);
     public bool HasError => Result is { } result ? result.Status is ImportStatus.Error or ImportStatus.RequiresReplanning or ImportStatus.PartialSuccess : Item.Action == ImportAction.Error || Item.Diagnostics.Any(d => d.IsError);
-    public string Attention => Result is not null ? Result.Status + (HasWarning ? " · Warning" : "") : HasError ? "Error" + (HasWarning ? " · Warning" : "") : HasWarning ? "Warning" : "OK";
+    public string Attention => Result is not null ? ResultStatusText.Describe(Result.Status) + (HasWarning ? " · Warning" : "") : HasError ? "Error" + (HasWarning ? " · Warning" : "") : HasWarning ? "Warning" : "OK";
     public string Size => Item.Size is long size ? $"{size:N0} B" : "—";
     public bool IsPhoto => Item.MediaType == MediaType.Images;
     public string Caption => $"{Name}  |  {Item.MediaType}  |  {Item.Action}  |  {Item.DateAnalysis?.OrganizationDate?.ToString("yyyy-MM-dd") ?? "—"}  |  {Item.Diagnostics.Count(d => d.IsError)} errors / {Item.Diagnostics.Count(d => !d.IsError)} warnings";
@@ -85,6 +85,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         CancelCommand = new RelayCommand(Cancel, () => CanCancel);
         ExecuteCommand = new AsyncRelayCommand(ExecuteAsync, () => CanExecute);
         NextImportCommand = new RelayCommand(NextImport, () => !IsAnalyzing && LastResult != null);
+        CloseResultsCommand = new RelayCommand(CloseResults, () => !IsAnalyzing && LastResult != null);
     }
 
     public IAsyncRelayCommand AnalyzeCommand { get; }
@@ -153,7 +154,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         LastResult = null;
         ClearPlan();
         State = WorkbenchState.Analyzing; Message = ""; Progress = null; Notify();
-        var reporter = CreateReporter(cts);
+        using var reporter = CreateReporter(cts);
         try
         {
             var result = await Task.Run(() => plan(options, reporter, cts.Token), cts.Token);
@@ -195,7 +196,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         foreach (var name in new[] { nameof(Settings), nameof(Validation), nameof(Example), nameof(Status), nameof(Summary),
             nameof(IsAnalyzing), nameof(IsImporting), nameof(CanAnalyze), nameof(CanExecute), nameof(CanCancel), nameof(IsShowingResults), nameof(LastResult), nameof(CanEditConfiguration), nameof(Progress), nameof(State), nameof(Message), nameof(PreviewMessage), nameof(FileCount) })
             OnPropertyChanged(name);
-        AnalyzeCommand.NotifyCanExecuteChanged(); CancelCommand.NotifyCanExecuteChanged(); ExecuteCommand.NotifyCanExecuteChanged(); NextImportCommand.NotifyCanExecuteChanged();
+        AnalyzeCommand.NotifyCanExecuteChanged(); CancelCommand.NotifyCanExecuteChanged(); ExecuteCommand.NotifyCanExecuteChanged(); NextImportCommand.NotifyCanExecuteChanged(); CloseResultsCommand.NotifyCanExecuteChanged();
     }
 
     public string Status => IsAnalyzing && Progress is { } p
@@ -306,7 +307,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         WorkbenchState.Analyzing => "Analyzing media…",
         WorkbenchState.Empty => "No files to process.",
         WorkbenchState.Stale => "Preview invalidated. Analyze again.",
-        WorkbenchState.Failed => "Analysis failed: " + Message,
+        WorkbenchState.Failed => "Operation failed: " + Message,
         WorkbenchState.Cancelled => "Operation cancelled.",
         WorkbenchState.DirectPlanning => "Planning import…",
         WorkbenchState.Executing => "Executing import…",
@@ -332,7 +333,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
             PreviewSort.DateSource => Order(r => r.DateSource, StringComparer.OrdinalIgnoreCase),
             PreviewSort.Destination => Order(r => r.Destination, StringComparer.OrdinalIgnoreCase),
             PreviewSort.Action => Order(r => r.Action, StringComparer.OrdinalIgnoreCase),
-            PreviewSort.Status => Order(r => r.HasError ? 2 : r.HasWarning ? 1 : 0),
+            PreviewSort.Status => Order(r => r.Result is { } result ? (int)result.Status : r.HasError ? 2 : r.HasWarning ? 1 : 0),
             PreviewSort.Size => Order(r => r.Item.Size),
             _ => Order(r => r.Name, StringComparer.OrdinalIgnoreCase)
         };

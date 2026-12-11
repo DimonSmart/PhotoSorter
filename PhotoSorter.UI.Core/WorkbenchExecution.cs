@@ -1,5 +1,4 @@
 using PhotoSorterEngine;
-using System.Diagnostics;
 
 namespace PhotoSorter.Workbench;
 
@@ -29,6 +28,7 @@ public sealed partial class WorkbenchViewModel
     }
     public CommunityToolkit.Mvvm.Input.IAsyncRelayCommand ExecuteCommand { get; }
     public CommunityToolkit.Mvvm.Input.IRelayCommand NextImportCommand { get; }
+    public CommunityToolkit.Mvvm.Input.IRelayCommand CloseResultsCommand { get; }
     public Task WaitForIdleAsync() => operationFinished?.Task ?? Task.CompletedTask;
 
     public async Task ExecuteAsync()
@@ -52,7 +52,7 @@ public sealed partial class WorkbenchViewModel
         Message = ""; Progress = null;
         State = preview ? WorkbenchState.Executing : WorkbenchState.DirectPlanning;
         Notify();
-        var reporter = CreateReporter(cts);
+        using var reporter = CreateReporter(cts);
         try
         {
             var executingPlan = preview ? prepared! : await Task.Run(() => plan(options, reporter, cts.Token), cts.Token);
@@ -77,7 +77,7 @@ public sealed partial class WorkbenchViewModel
         LastResult = result;
         var root = new FolderNode("All results", null, rows.Length);
         foreach (var status in Enum.GetValues<ImportStatus>())
-            root.Children.Add(new FolderNode(status.ToString(), null, result.Statistics.GetValueOrDefault(status)) { ResultStatus = status });
+            root.Children.Add(new FolderNode(ResultStatusText.Describe(status), null, result.Statistics.GetValueOrDefault(status)) { ResultStatus = status });
         root.Children.Add(new FolderNode("Warnings", null, rows.Count(r => r.HasWarning)) { ResultWarnings = true });
         folders = [root];
         State = WorkbenchState.Results;
@@ -95,9 +95,19 @@ public sealed partial class WorkbenchViewModel
         Notify();
     }
 
+    public void CloseResults()
+    {
+        if (IsAnalyzing || LastResult == null) return;
+        LastResult = null;
+        ClearPlan();
+        State = Settings.Preview ? WorkbenchState.Initial : WorkbenchState.PreviewDisabled;
+        Message = "";
+        Notify();
+    }
+
     private static string ResultSummary(ImportResult result) =>
         $"Results · Found {result.Items.Length}" + (result.Cancelled ? " · Cancelled" : "") + "\n" +
-        string.Join("    ", Enum.GetValues<ImportStatus>().Select(s => $"{s}: {result.Statistics.GetValueOrDefault(s)}")) +
+        string.Join("    ", Enum.GetValues<ImportStatus>().Select(s => $"{ResultStatusText.Describe(s)}: {result.Statistics.GetValueOrDefault(s)}")) +
         string.Concat(result.Diagnostics.Where(d => d.ItemId == null).Select(d => "\n" + d.Message));
 
     private static string ResultDetails(ImportItem item, ImportItemResult result) =>
@@ -106,28 +116,30 @@ public sealed partial class WorkbenchViewModel
         string.Concat(result.Sidecars.Select(s => $"Sidecar: {s.Path} — {(s.Deleted ? "Deleted" : "Retained")} {s.Diagnostic?.Message}\n")) +
         string.Join("\n", result.Diagnostics.Select(d => $"{(d.IsError ? "Error" : "Warning")} ({d.Code}): {d.Message}"));
 
-    private IProgress<ImportProgress> CreateReporter(CancellationTokenSource cts)
+    private CoalescedProgress CreateReporter(CancellationTokenSource cts)
     {
         var ui = new Progress<ImportProgress>(p =>
         {
             if (ReferenceEquals(active, cts) && (State != WorkbenchState.Executing || p.Phase == ImportPhase.Execution)) { Progress = p; OnPropertyChanged(nameof(Status)); }
         });
-        return new ThrottledProgress(ui);
+        return new CoalescedProgress(ui);
     }
 
-    private sealed class ThrottledProgress(IProgress<ImportProgress> target) : IProgress<ImportProgress>
+    // Preserve the most recent report, even when the next file takes a long time.
+    // The timer never touches the UI directly: Progress posts to its captured context.
+    private sealed class CoalescedProgress : IProgress<ImportProgress>, IDisposable
     {
-        private readonly Stopwatch clock = Stopwatch.StartNew();
-        private ImportPhase? phase;
-        private long last = -100;
-        public void Report(ImportProgress p)
-        {
-            var now = clock.ElapsedMilliseconds;
-            if (phase == p.Phase && now - last < 100 && !(p.Total.HasValue && p.Processed == p.Total.Value)) return;
-            phase = p.Phase;
-            last = now;
-            target.Report(p);
-        }
+        private ImportProgress? latest;
+        private readonly Timer timer;
+
+        public CoalescedProgress(IProgress<ImportProgress> target) =>
+            timer = new Timer(_ =>
+            {
+                if (Interlocked.Exchange(ref latest, null) is { } value) target.Report(value);
+            }, null, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100));
+
+        public void Report(ImportProgress p) => Interlocked.Exchange(ref latest, p);
+        public void Dispose() => timer.Dispose();
     }
 
     private void FinishOperation()
@@ -139,4 +151,17 @@ public sealed partial class WorkbenchViewModel
         Notify();
         completion?.TrySetResult();
     }
+}
+
+public static class ResultStatusText
+{
+    public static string Describe(ImportStatus status) => status switch
+    {
+        ImportStatus.AlreadyInPlace => "Already in place",
+        ImportStatus.SkippedIdentical => "Identical file exists",
+        ImportStatus.DuplicateRemoved => "Duplicate removed",
+        ImportStatus.RequiresReplanning => "Requires replanning",
+        ImportStatus.PartialSuccess => "Partial success",
+        _ => status.ToString()
+    };
 }

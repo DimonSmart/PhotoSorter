@@ -229,12 +229,13 @@ public sealed partial class WorkbenchPage : Page
         FolderHeader.Text = vm.IsShowingResults ? "Result categories" : "Destination folders";
         FilterBox.Visibility = vm.IsShowingResults ? Visibility.Collapsed : Visibility.Visible;
         NextImportButton.Visibility = vm.IsShowingResults ? Visibility.Visible : Visibility.Collapsed;
+        CloseResultsButton.Visibility = NextImportButton.Visibility;
     }
 
     private void CopyDetails(object sender, RoutedEventArgs e)
     {
         var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
-        data.SetText(vm.Selected == null ? vm.Status + "\n" + vm.Summary : vm.Properties);
+        data.SetText(vm.Status + "\n" + vm.Summary + (vm.Selected == null ? "" : "\n\n" + vm.Properties));
         Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
     }
 

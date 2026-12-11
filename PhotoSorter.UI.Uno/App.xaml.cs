@@ -59,12 +59,16 @@ public partial class App : Application
             File.WriteAllText(marker + ".window", FormattableString.Invariant($"window={size.Width}x{size.Height} display={display.ScreenWidthInRawPixels}x{display.ScreenHeightInRawPixels} scale={display.RawPixelsPerViewPixel}"));
         }
         bool closePrompt = false;
-        window.AppWindow.Closing += async (_, closing) =>
+        window.AppWindow.Closing += (_, closing) =>
         {
             if (!vm.IsAnalyzing) return;
             closing.Cancel = true;
             if (closePrompt) return;
             closePrompt = true;
+            if (!page.DispatcherQueue.TryEnqueue(async () => await PromptCloseAsync())) closePrompt = false;
+        };
+        async Task PromptCloseAsync()
+        {
             try
             {
                 var dialog = new Microsoft.UI.Xaml.Controls.ContentDialog
@@ -78,7 +82,7 @@ public partial class App : Application
                 window.Close();
             }
             finally { closePrompt = false; }
-        };
+        }
         window.Closed += (_, _) =>
         {
             try
