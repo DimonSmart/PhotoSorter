@@ -7,21 +7,37 @@ using static PhotoSorterEngine.MediaTypeExtensions;
 
 namespace PhotoSorter.Workbench;
 
+public enum PreviewView { Grid, Table }
+public enum PreviewFilter { All, ToCopy, ToMove, AlreadyInPlace, Duplicates, Skipped, Warnings, Errors }
+public enum PreviewSort { Name, Date, DateSource, Destination, Action, Status, Size }
+
 public enum WorkbenchState { Initial, Analyzing, Ready, Empty, Stale, Cancelled, Failed, PreviewDisabled }
 
 public sealed class FolderNode(string label, string? path, int count = 0)
 {
     public string Label { get; } = label;
     public string? Path { get; } = path;
+    internal string? Key { get; init; }
     public int Count { get; set; } = count;
     public List<FolderNode> Children { get; } = [];
-    public string Caption => $"{Label} ({Count})";
+    public int Warnings { get; set; }
+    public int Errors { get; set; }
+    public string Caption => $"{Label} ({Count})" + (Warnings > 0 ? $" · ⚠ {Warnings}" : "") + (Errors > 0 ? $" · ! {Errors}" : "");
     public override string ToString() => Caption;
 }
 
 public sealed record FileRow(ImportItem Item)
 {
     public string Name => Path.GetFileName(Item.Source);
+    public string Date => Item.DateAnalysis?.OrganizationDate?.ToString("yyyy-MM-dd") ?? "—";
+    public string DateSource => Item.DateAnalysis?.Selected is { } c ? $"{c.Source} / {c.TagName}" : "—";
+    public string Destination => Item.Destination ?? "Unassigned";
+    public string Action => Item.Action.ToString();
+    public bool HasWarning => Item.NameConflictResolved || Item.Diagnostics.Any(d => !d.IsError);
+    public bool HasError => Item.Action == ImportAction.Error || Item.Diagnostics.Any(d => d.IsError);
+    public string Attention => HasError ? "Error" + (HasWarning ? " · Warning" : "") : HasWarning ? "Warning" : "OK";
+    public string Size => Item.Size is long size ? $"{size:N0} B" : "—";
+    public bool IsPhoto => Item.MediaType == MediaType.Images;
     public string Caption => $"{Name}  |  {Item.MediaType}  |  {Item.Action}  |  {Item.DateAnalysis?.OrganizationDate?.ToString("yyyy-MM-dd") ?? "—"}  |  {Item.Diagnostics.Count(d => d.IsError)} errors / {Item.Diagnostics.Count(d => !d.IsError)} warnings";
 }
 
@@ -39,6 +55,14 @@ public sealed class WorkbenchViewModel : ObservableObject
     private ImportProgress? progress;
     private FolderNode? folder;
     private FileRow? selected;
+    private FileRow[] rows = [];
+    private IReadOnlyList<FileRow> files = [];
+    private IReadOnlyList<FolderNode> folders = [];
+    private string search = "";
+    private PreviewFilter filter;
+    private PreviewSort sort = PreviewSort.Name;
+    private bool descending;
+    private PreviewView view = PreviewView.Grid;
 
     public WorkbenchViewModel(ImportPlanner planner, IRenamer renamer, SettingsStore store)
         : this(planner.Plan, renamer, store) { }
@@ -128,9 +152,10 @@ public sealed class WorkbenchViewModel : ObservableObject
             {
                 CurrentPlan = result;
                 State = !settings.Preview ? WorkbenchState.PreviewDisabled : result.Items.IsEmpty ? WorkbenchState.Empty : WorkbenchState.Ready;
-                Folder = null;
+                rows = result.Items.Select(i => new FileRow(i)).ToArray();
+                folders = BuildFolders(result, rows);
                 OnPropertyChanged(nameof(Folders));
-                OnPropertyChanged(nameof(Files));
+                Folder = folders[0];
             }
         }
         catch (OperationCanceledException) { State = WorkbenchState.Cancelled; }
@@ -142,13 +167,15 @@ public sealed class WorkbenchViewModel : ObservableObject
     private void ClearPlan()
     {
         CurrentPlan = null;
-        Folder = null; Selected = null;
-        OnPropertyChanged(nameof(Folders)); OnPropertyChanged(nameof(Files));
+        rows = []; folders = []; folder = null;
+        Selected = null;
+        OnPropertyChanged(nameof(Folder)); OnPropertyChanged(nameof(Folders));
+        RefreshFiles();
     }
     private void Notify()
     {
         foreach (var name in new[] { nameof(Settings), nameof(Validation), nameof(Example), nameof(Status), nameof(Summary),
-            nameof(IsAnalyzing), nameof(CanAnalyze), nameof(Progress), nameof(State), nameof(Message) })
+            nameof(IsAnalyzing), nameof(CanAnalyze), nameof(Progress), nameof(State), nameof(Message), nameof(PreviewMessage), nameof(FileCount) })
             OnPropertyChanged(name);
         AnalyzeCommand.NotifyCanExecuteChanged(); CancelCommand.NotifyCanExecuteChanged();
     }
@@ -159,60 +186,170 @@ public sealed class WorkbenchViewModel : ObservableObject
 
     public string Summary => CurrentPlan is not { } p ? "No current plan" :
         $"Discovered {p.Items.Length}    Copy {Count(ImportAction.Copy)}    Move {Count(ImportAction.Move)}    In place {Count(ImportAction.AlreadyInPlace)}    Duplicate removal {Count(ImportAction.RemoveDuplicateSource)}    Skipped {Count(ImportAction.Skip) + Count(ImportAction.SkipIdentical)}    Errors {Count(ImportAction.Error)}\n" +
-        $"Files with warnings {p.Items.Count(i => i.Diagnostics.Any(d => !d.IsError))} · Files with errors {p.Items.Count(i => i.Diagnostics.Any(d => d.IsError))} · Diagnostics: {p.Diagnostics.Count(d => !d.IsError)} warnings / {p.Diagnostics.Count(d => d.IsError)} errors" +
+        $"Files with warnings {rows.Count(i => i.HasWarning)} · Files with errors {rows.Count(i => i.HasError)} · Diagnostics: {p.Diagnostics.Count(d => !d.IsError)} warnings / {p.Diagnostics.Count(d => d.IsError)} errors" +
         string.Concat(p.Diagnostics.Where(d => d.ItemId == null).Select(d => "\n" + d.Message));
     private int Count(ImportAction action) => CurrentPlan?.Statistics.GetValueOrDefault(action) ?? 0;
 
-    public IReadOnlyList<FolderNode> Folders
+    public IReadOnlyList<FolderNode> Folders => folders;
+    private static IReadOnlyList<FolderNode> BuildFolders(ImportPlan plan, IReadOnlyList<FileRow> rows)
     {
-        get
+        var root = new FolderNode("All files", null);
+        var unassigned = new FolderNode("Unassigned", "");
+        var lookup = new Dictionary<string, FolderNode>(StringComparer.Ordinal);
+        foreach (var row in rows)
         {
-            if (CurrentPlan is not { } p) return [];
-            var root = new FolderNode("All files", null, p.Items.Length);
-            var unassigned = new FolderNode("Unassigned", "", p.Items.Count(i => i.Destination == null));
-            foreach (var pair in p.DestinationFolders.OrderBy(k => k.Key, StringComparer.Ordinal))
+            Add(root, row);
+            if (row.Item.Destination is not { } target) { Add(unassigned, row); continue; }
+            var key = plan.DestinationFolderKeys[row.Item.Id];
+            var keyParts = key.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var labels = new Stack<string>();
+            var current = Path.GetDirectoryName(target)!;
+            for (var i = 0; i < keyParts.Length; i++)
             {
-                var node = root;
-                var path = p.Options.DestinationDirectory;
-                var relative = Path.GetRelativePath(path, pair.Key);
-                foreach (var part in relative == "." ? new[] { "." } : relative.Split(Path.DirectorySeparatorChar))
-                {
-                    path = Path.GetFullPath(Path.Combine(path, part));
-                    var child = node.Children.FirstOrDefault(c => c.Path == path);
-                    if (child == null) { child = new(part, path); node.Children.Add(child); }
-                    child.Count += pair.Value; node = child;
-                }
+                labels.Push(Path.GetFileName(current));
+                current = Path.GetDirectoryName(current)!;
             }
-            return [root, unassigned];
+            var node = root;
+            var path = plan.Options.DestinationDirectory;
+            var prefix = "";
+            if (keyParts.Length == 0)
+            {
+                if (!lookup.TryGetValue("", out var direct))
+                {
+                    direct = new FolderNode(".", path) { Key = "" };
+                    lookup.Add("", direct);
+                    root.Children.Add(direct);
+                }
+                Add(direct, row);
+                continue;
+            }
+            foreach (var part in keyParts)
+            {
+                var label = labels.Pop();
+                path = Path.Combine(path, label);
+                prefix += "/" + part;
+                if (!lookup.TryGetValue(prefix, out var child))
+                {
+                    child = new FolderNode(label, path) { Key = prefix };
+                    lookup.Add(prefix, child);
+                    node.Children.Add(child);
+                }
+                Add(child, row);
+                node = child;
+            }
+        }
+        foreach (var node in lookup.Values.Append(root))
+            node.Children.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Label, b.Label));
+        return [root, unassigned];
+
+        static void Add(FolderNode node, FileRow row)
+        {
+            node.Count++;
+            if (row.HasWarning) node.Warnings++;
+            if (row.HasError) node.Errors++;
         }
     }
 
     public FolderNode? Folder
     {
         get => folder;
-        set { if (SetProperty(ref folder, value)) { Selected = null; OnPropertyChanged(nameof(Files)); } }
+        set { if (SetProperty(ref folder, value)) RefreshFiles(); }
     }
-    public IReadOnlyList<FileRow> Files => CurrentPlan is not { } p ? [] :
-        p.Items.Where(i => folder?.Path switch
+    public string Search
+    {
+        get => search;
+        set { if (SetProperty(ref search, value ?? "")) RefreshFiles(); }
+    }
+    public PreviewFilter Filter
+    {
+        get => filter;
+        set { if (SetProperty(ref filter, value)) RefreshFiles(); }
+    }
+    public PreviewSort Sort
+    {
+        get => sort;
+        set { if (SetProperty(ref sort, value)) RefreshFiles(); }
+    }
+    public bool Descending
+    {
+        get => descending;
+        set { if (SetProperty(ref descending, value)) RefreshFiles(); }
+    }
+    public PreviewView View
+    {
+        get => view;
+        set => SetProperty(ref view, value);
+    }
+    public IReadOnlyList<FileRow> Files => files;
+    public string FileCount => $"{Files.Count:N0} / {rows.Length:N0} files";
+    public string PreviewMessage => State switch
+    {
+        WorkbenchState.Initial => "No preview. Choose folders and Analyze.",
+        WorkbenchState.Analyzing => "Analyzing media…",
+        WorkbenchState.Empty => "No files to process.",
+        WorkbenchState.Stale => "Preview invalidated. Analyze again.",
+        WorkbenchState.Failed => "Analysis failed: " + Message,
+        WorkbenchState.Cancelled => "Analysis cancelled.",
+        WorkbenchState.PreviewDisabled => "Preview disabled. Direct import will be available in stage 6.",
+        _ => Files.Count == 0 ? "No matching files." : ""
+    };
+
+    private void RefreshFiles()
+    {
+        var matching = rows.Where(r => (folder?.Path switch
         {
             null => true,
-            "" => i.Destination == null,
-            var path => i.Destination != null && IsWithin(path, Path.GetDirectoryName(i.Destination!)!)
-        }).Select(i => new FileRow(i)).ToArray();
-
-    private static bool IsWithin(string root, string path)
-    {
-        var relative = Path.GetRelativePath(root, path);
-        return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+            "" => r.Item.Destination == null,
+            _ => CurrentPlan?.DestinationFolderKeys.TryGetValue(r.Item.Id, out var key) == true &&
+                (key == folder.Key || (folder.Key is { Length: > 0 } prefix && key.StartsWith(prefix + "/", StringComparison.Ordinal)))
+        }) && r.Name.Contains(search, StringComparison.OrdinalIgnoreCase) && MatchesFilter(r));
+        IOrderedEnumerable<FileRow> Order<T>(Func<FileRow, T> key, IComparer<T>? comparer = null) =>
+            descending ? matching.OrderByDescending(key, comparer) : matching.OrderBy(key, comparer);
+        var ordered = sort switch
+        {
+            PreviewSort.Date => Order(r => r.Item.DateAnalysis?.OrganizationDate),
+            PreviewSort.DateSource => Order(r => r.DateSource, StringComparer.OrdinalIgnoreCase),
+            PreviewSort.Destination => Order(r => r.Destination, StringComparer.OrdinalIgnoreCase),
+            PreviewSort.Action => Order(r => r.Action, StringComparer.OrdinalIgnoreCase),
+            PreviewSort.Status => Order(r => r.HasError ? 2 : r.HasWarning ? 1 : 0),
+            PreviewSort.Size => Order(r => r.Item.Size),
+            _ => Order(r => r.Name, StringComparer.OrdinalIgnoreCase)
+        };
+        files = ordered.ThenBy(r => r.Item.Id).ToArray();
+        if (selected != null && !files.Any(r => ReferenceEquals(r, selected))) Selected = null;
+        OnPropertyChanged(nameof(Files)); OnPropertyChanged(nameof(FileCount)); OnPropertyChanged(nameof(PreviewMessage));
     }
+
+    private bool MatchesFilter(FileRow row) => filter switch
+    {
+        PreviewFilter.ToCopy => row.Item.Action == ImportAction.Copy,
+        PreviewFilter.ToMove => row.Item.Action == ImportAction.Move,
+        PreviewFilter.AlreadyInPlace => row.Item.Action == ImportAction.AlreadyInPlace,
+        PreviewFilter.Duplicates => row.Item.Action is ImportAction.SkipIdentical or ImportAction.RemoveDuplicateSource,
+        PreviewFilter.Skipped => row.Item.Action is ImportAction.Skip or ImportAction.SkipIdentical,
+        PreviewFilter.Warnings => row.HasWarning,
+        PreviewFilter.Errors => row.HasError,
+        _ => true
+    };
 
     public FileRow? Selected
     {
         get => selected;
-        set { if (SetProperty(ref selected, value)) { OnPropertyChanged(nameof(Properties)); OnPropertyChanged(nameof(Dates)); } }
+        set
+        {
+            if (value != null && !files.Any(r => ReferenceEquals(r, value))) return;
+            if (SetProperty(ref selected, value))
+            {
+                OnPropertyChanged(nameof(Properties)); OnPropertyChanged(nameof(Dates)); OnPropertyChanged(nameof(DateCandidates));
+            }
+        }
     }
+    public IReadOnlyList<MediaDateCandidate> DateCandidates => Selected?.Item.DateAnalysis?.Candidates ?? [];
     public string Properties => Selected?.Item is not { } i ? "Select a file" :
-        $"{Path.GetFileName(i.Source)}\nSource: {i.Source}\nDestination: {i.Destination ?? "Unassigned"}\nSize: {i.Size?.ToString("N0") ?? "Unknown"} bytes\nType: {i.MediaType}\nAction: {i.Action}\nReason: {i.Reason}\nOrganization date: {i.DateAnalysis?.OrganizationDate}\nSelected source: {i.DateAnalysis?.Selected?.Source} / {i.DateAnalysis?.Selected?.TagName}\nTimezone certainty: {i.DateAnalysis?.Selected?.TimeZoneCertainty.ToString() ?? "Unknown"}\n" +
+        $"{Path.GetFileName(i.Source)}\nSource: {i.Source}\nDestination: {i.Destination ?? "Unassigned"}\nSize: {i.Size?.ToString("N0") ?? "Unknown"} bytes\nFormat: {Path.GetExtension(i.Source)} · {i.MediaType}\nAction: {i.Action}\nReason: {i.Reason}\nOrganization date: {i.DateAnalysis?.OrganizationDate}\nSelected source: {i.DateAnalysis?.Selected?.Source} / {i.DateAnalysis?.Selected?.TagName}\nTimezone certainty: {i.DateAnalysis?.Selected?.TimeZoneCertainty.ToString() ?? "Unknown"}\n" +
+        (i.NameConflictResolved ? "Warning: Destination name conflict resolved.\n" : "") +
+        (i.ExistingConflict is { } conflict ? $"Existing conflict: {conflict.Path}\n" : "") +
+        string.Concat((i.DateAnalysis?.Properties ?? []).Select(p => $"{p.Name}: {p.Value}\n")) +
         string.Join("\n", i.Diagnostics.Select(d => $"{(d.IsError ? "Error" : "Warning")}: {d.Message}"));
     public string Dates => Selected?.Item is not { } i ? "Select a file" : i.DateAnalysis is not { } a ? "No date analysis" :
         $"Organization date: {a.OrganizationDate?.ToString("yyyy-MM-dd") ?? "None"}\n\n" +

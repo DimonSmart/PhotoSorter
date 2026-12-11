@@ -1,6 +1,10 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.System;
 using PhotoSorter.Workbench;
 using PhotoSorterEngine;
 using System.Globalization;
@@ -13,6 +17,14 @@ public sealed partial class WorkbenchPage : Page
     private readonly WorkbenchViewModel vm;
     private readonly IFolderSelection picker;
     private bool initialized;
+    private bool syncingFiles;
+    private GridCard[][] gridRows = [];
+    private int gridColumns = 1;
+    private CancellationTokenSource? viewerLoad;
+    private bool fitImage = true;
+    private double zoom = 1;
+    private static readonly string[] FilterLabels = ["All", "To Copy", "To Move", "Already in Place", "Duplicates", "Skipped", "Warnings", "Errors"];
+    private static readonly string[] SortLabels = ["File name", "Date", "Date source", "Destination", "Action", "Status", "Size"];
 
     public WorkbenchPage(WorkbenchViewModel vm, IFolderSelection picker)
     {
@@ -26,13 +38,19 @@ public sealed partial class WorkbenchPage : Page
         SourceBox.Text = s.Source; DestinationBox.Text = s.Destination; PatternBox.Text = s.Pattern;
         ModeBox.SelectedItem = s.Mode; MediaBox.SelectedItem = s.Media;
         FallbackBox.IsChecked = s.Fallback; PreviewBox.IsChecked = s.Preview;
+        FilterBox.ItemsSource = FilterLabels; FilterBox.SelectedIndex = (int)vm.Filter;
+        SortBox.ItemsSource = SortLabels; SortBox.SelectedIndex = (int)vm.Sort;
         ApplyWidths();
         vm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(vm.Folders)) RebuildTree();
+            if (e.PropertyName is nameof(vm.Files) or nameof(vm.View)) SyncFiles();
+            if (e.PropertyName == nameof(vm.Selected)) { SyncSelection(); UpdateDetails(); if (ViewerOverlay.Visibility == Visibility.Visible) UpdateViewer(); }
+            if (e.PropertyName == nameof(vm.PreviewMessage)) UpdateNotice();
             if (e.PropertyName is nameof(vm.Progress) or nameof(vm.IsAnalyzing)) UpdateProgress();
         };
         initialized = true;
+        SyncFiles(); UpdateDetails(); UpdateNotice();
         Loaded += WorkbenchLoaded;
     }
 
@@ -57,12 +75,51 @@ public sealed partial class WorkbenchPage : Page
             if (!string.IsNullOrEmpty(virtualizationMarker))
             {
                 await vm.AnalyzeAsync();
-                await Task.Delay(3000);
+                await Task.Delay(2500);
+                var gridRealized = Enumerable.Range(0, GridFiles.Items.Count)
+                    .Where(i => GridFiles.ContainerFromIndex(i) != null).Sum(i => ((GridCard[])GridFiles.Items[i]).Length);
+                if (gridRows.Sum(r => r.Length) != 500 || gridRealized < 1 || gridRealized >= 100)
+                    throw new InvalidOperationException($"Grid virtualization failed: {gridRows.Sum(r => r.Length)} / {gridRealized}");
+                var first = vm.Files[0];
+                vm.Selected = first;
+                if (!gridRows[0][0].IsSelected || DateCards.Children.Count < 2)
+                    throw new InvalidOperationException("Grid selection did not update date details.");
+                vm.View = PreviewView.Table;
+                await Task.Delay(2500);
+                if (!ReferenceEquals(FileList.SelectedItem, first) || !ReferenceEquals(vm.Selected, first))
+                    throw new InvalidOperationException("Table view did not preserve selection.");
+                using (var thumbnailTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+                {
+                    if (await PreviewImages.LoadAsync(first, 256, thumbnailTimeout.Token) is not { PixelWidth: > 0, PixelHeight: > 0 })
+                        throw new InvalidOperationException("Real photo thumbnail decoding failed.");
+                }
+                ViewerOverlay.Visibility = Visibility.Visible;
+                UpdateViewer();
+                for (int attempt = 0; attempt < 100 && ViewerImage.Source is null; attempt++) await Task.Delay(100);
+                if (ViewerImage.Source is not BitmapImage { PixelWidth: > 0 })
+                    throw new InvalidOperationException("Full-size image loading failed.");
+                fitImage = false; zoom = 1; ApplyZoom();
+                if (ZoomLabel.Text != "100%" && ZoomLabel.Text != "100 %")
+                    throw new InvalidOperationException("Actual-size zoom failed.");
+                Navigate(1);
+                if (!ReferenceEquals(vm.Selected, vm.Files[1])) throw new InvalidOperationException("Next photo failed.");
+                CloseViewer();
+                vm.Selected = first;
+                vm.Search = first.Name;
+                if (!vm.Files.Contains(first)) throw new InvalidOperationException("Search removed matching selection.");
+                vm.Search = "";
+                await Task.Delay(1000);
                 var realized = Enumerable.Range(0, FileList.Items.Count).Count(i => FileList.ContainerFromIndex(i) != null);
                 if (FileList.Items.Count > 0) FileList.ScrollIntoView(FileList.Items[^1]);
                 await Task.Delay(1000);
                 var lastRealized = FileList.Items.Count > 0 && FileList.ContainerFromIndex(FileList.Items.Count - 1) != null;
-                File.WriteAllText(virtualizationMarker, $"{FileList.Items.Count} {realized} {vm.State} {lastRealized}");
+                var tableCount = FileList.Items.Count;
+                vm.View = PreviewView.Grid;
+                vm.Selected = first;
+                if (gridRows.Length > 0) GridFiles.ScrollIntoView(gridRows[0]);
+                DetailsPivot.SelectedIndex = 1;
+                await Task.Delay(1000);
+                File.WriteAllText(virtualizationMarker, $"{tableCount} {realized} {vm.State} {lastRealized} {gridRealized}");
             }
             var pickerMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_PICKER_MARKER");
             if (!string.IsNullOrEmpty(pickerMarker))
@@ -144,7 +201,234 @@ public sealed partial class WorkbenchPage : Page
         if (args.InvokedItem is FolderNode folder) vm.Folder = folder;
         else if (args.InvokedItem is TreeViewNode treeNode && nodes.TryGetValue(treeNode, out var node)) vm.Folder = node;
     }
-    private void FileSelected(object sender, SelectionChangedEventArgs e) => vm.Selected = FileList.SelectedItem as FileRow;
+    private void SearchChanged(object sender, TextChangedEventArgs e) { if (initialized) vm.Search = SearchBox.Text; }
+    private void FilterChanged(object sender, SelectionChangedEventArgs e) { if (initialized && FilterBox.SelectedIndex >= 0) vm.Filter = (PreviewFilter)FilterBox.SelectedIndex; }
+    private void SortChanged(object sender, SelectionChangedEventArgs e) { if (initialized && SortBox.SelectedIndex >= 0) vm.Sort = (PreviewSort)SortBox.SelectedIndex; }
+    private void ReverseSort(object sender, RoutedEventArgs e) => SetDescending(!vm.Descending);
+    private void SetDescending(bool descending)
+    {
+        vm.Descending = descending;
+        SortDirection.Content = descending ? "↓" : "↑";
+    }
+    private void ColumnSort(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string tag } && Enum.TryParse<PreviewSort>(tag, out var sort))
+        {
+            if (vm.Sort == sort) SetDescending(!vm.Descending);
+            else { vm.Sort = sort; SortBox.SelectedIndex = (int)sort; SetDescending(false); }
+        }
+    }
+    private void ShowGrid(object sender, RoutedEventArgs e) => vm.View = PreviewView.Grid;
+    private void ShowTable(object sender, RoutedEventArgs e) => vm.View = PreviewView.Table;
+    private void SyncFiles()
+    {
+        if (!initialized) return;
+        syncingFiles = true;
+        try
+        {
+            bool grid = vm.View == PreviewView.Grid;
+            GridFiles.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
+            FileList.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
+            GridButton.IsEnabled = !grid; TableButton.IsEnabled = grid;
+            if (grid)
+            {
+                FileList.ItemsSource = null;
+                RebuildGridRows();
+            }
+            else
+            {
+                GridFiles.ItemsSource = null; gridRows = [];
+                FileList.ItemsSource = vm.Files; FileList.SelectedItem = vm.Selected;
+            }
+        }
+        finally { syncingFiles = false; }
+        UpdateNotice();
+        if (ViewerOverlay.Visibility == Visibility.Visible) UpdateViewerButtons();
+    }
+    private void SyncSelection()
+    {
+        if (syncingFiles) return;
+        syncingFiles = true;
+        try
+        {
+            if (vm.View == PreviewView.Grid)
+                foreach (var card in gridRows.SelectMany(r => r))
+                    card.IsSelected = ReferenceEquals(card.Row, vm.Selected);
+            else FileList.SelectedItem = vm.Selected;
+        }
+        finally { syncingFiles = false; }
+    }
+    private void FileSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (!initialized || syncingFiles || sender is not ListViewBase list) return;
+        if (vm.View == PreviewView.Table && list == FileList)
+            vm.Selected = list.SelectedItem as FileRow;
+    }
+    private void RebuildGridRows()
+    {
+        gridColumns = PreviewGridLayout.Columns(GridFiles.ActualWidth);
+        gridRows = vm.Files.Select(r => new GridCard(r) { IsSelected = ReferenceEquals(r, vm.Selected) })
+            .Chunk(gridColumns).ToArray();
+        GridFiles.ItemsSource = gridRows;
+    }
+    private void GridFilesSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (initialized && vm.View == PreviewView.Grid && PreviewGridLayout.Columns(e.NewSize.Width) != gridColumns)
+            RebuildGridRows();
+    }
+    private void GridCardSelected(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: GridCard card }) vm.Selected = card.Row;
+    }
+    private void GridCardDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: GridCard card }) return;
+        vm.Selected = card.Row;
+        ShowViewerForSelection();
+        e.Handled = true;
+    }
+    private void UpdateNotice() => PreviewNotice.Visibility = string.IsNullOrEmpty(vm.PreviewMessage) ? Visibility.Collapsed : Visibility.Visible;
+
+    private void UpdateDetails()
+    {
+        DetailsImage.Row = vm.Selected;
+        DetailsName.Text = vm.Selected?.Name ?? "Select a file";
+        DetailsAction.Text = vm.Selected is { } row ? row.Action + " · " + row.Attention : "";
+        DateCards.Children.Clear();
+        DatesHeader.Text = vm.Selected == null ? "Dates" : $"Dates ({vm.DateCandidates.Count})";
+        if (vm.Selected is null) { DateCards.Children.Add(Wrapped("Select a file")); return; }
+        if (vm.DateCandidates.Count == 0) { DateCards.Children.Add(Wrapped("No date candidates.")); return; }
+        DateCards.Children.Add(Wrapped("Automatic selection · Organization date: " + vm.Selected.Date));
+        foreach (var date in vm.DateCandidates.OrderByDescending(c => c.SelectionStatus == DateSelectionStatus.Selected))
+        {
+            bool selected = date.SelectionStatus == DateSelectionStatus.Selected;
+            var content = new StackPanel { Spacing = 3 };
+            var title = Wrapped($"{date.Source} / {date.TagName}");
+            title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            content.Children.Add(title);
+            var status = Wrapped(selected ? "SELECTED" : date.SemanticKind == MediaDateKind.FileCreation &&
+                date.ReasonCode == DateSelectionReason.HigherPriorityCandidateExists ? "Excluded · fallback not needed" : date.SelectionStatus.ToString());
+            status.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            content.Children.Add(status);
+            content.Children.Add(Wrapped($"{date.Date?.ToString("yyyy-MM-dd") ?? "Invalid date"} {date.Time?.ToString("HH:mm:ss.fffffff") ?? "Time unspecified"}"));
+            content.Children.Add(Wrapped($"Offset: {FormatOffset(date.UtcOffset)} · {date.TimeZoneCertainty}"));
+            content.Children.Add(Wrapped($"Meaning: {date.SemanticKind}"));
+            content.Children.Add(Wrapped(DateReasonText.Describe(date.ReasonCode)));
+            content.Children.Add(Wrapped("Raw: " + date.RawValue));
+            DateCards.Children.Add(new Border
+            {
+                BorderThickness = new Thickness(selected ? 2 : 1), CornerRadius = new CornerRadius(4),
+                BorderBrush = new SolidColorBrush(selected ? Microsoft.UI.Colors.DodgerBlue : Microsoft.UI.Colors.Gray),
+                Padding = new Thickness(7), Child = content
+            });
+        }
+    }
+
+    private static TextBlock Wrapped(string value) => new() { Text = value, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+    private static string FormatOffset(TimeSpan? value) => value is not { } offset ? "Unspecified" :
+        "UTC" + (offset < TimeSpan.Zero ? "-" : "+") + offset.Duration().ToString(@"hh\:mm");
+
+    private void OpenPhoto(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (sender != DetailsImage)
+        {
+            var element = e.OriginalSource as DependencyObject;
+            while (element is not null && element is not ListViewItem && element is not GridViewItem)
+                element = VisualTreeHelper.GetParent(element);
+            if (element is FrameworkElement { DataContext: FileRow row }) vm.Selected = row;
+            else return;
+        }
+        ShowViewerForSelection();
+        e.Handled = true;
+    }
+    private void ShowViewerForSelection()
+    {
+        if (vm.Selected is not { IsPhoto: true }) return;
+        ViewerOverlay.Visibility = Visibility.Visible;
+        CloseViewerButton.Focus(FocusState.Programmatic);
+        UpdateViewer();
+    }
+    private async void UpdateViewer()
+    {
+        viewerLoad?.Cancel(); viewerLoad = null;
+        ViewerImage.Source = null;
+        if (vm.Selected is not { IsPhoto: true } row) { CloseViewer(); return; }
+        ViewerName.Text = row.Name; ViewerMessage.Text = "Loading photo…";
+        ViewerMessage.Visibility = Visibility.Visible;
+        fitImage = true; zoom = 1;
+        UpdateViewerButtons();
+        using var cts = new CancellationTokenSource(); viewerLoad = cts;
+        try
+        {
+            var bitmap = await PreviewImages.LoadAsync(row, 0, cts.Token);
+            if (!ReferenceEquals(viewerLoad, cts) || cts.IsCancellationRequested) return;
+            if (bitmap == null) { ViewerMessage.Text = "Photo unavailable"; return; }
+            ViewerImage.Source = bitmap; ViewerMessage.Visibility = Visibility.Collapsed;
+            ApplyZoom();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception) { if (ReferenceEquals(viewerLoad, cts)) ViewerMessage.Text = "Photo unavailable"; }
+        finally { if (ReferenceEquals(viewerLoad, cts)) viewerLoad = null; }
+    }
+    private FileRow? Neighbor(int direction)
+    {
+        if (vm.Selected is null) return null;
+        var photos = vm.Files.Where(r => r.IsPhoto).ToArray();
+        int index = Array.IndexOf(photos, vm.Selected);
+        int target = index + direction;
+        return index >= 0 && target >= 0 && target < photos.Length ? photos[target] : null;
+    }
+    private void UpdateViewerButtons()
+    {
+        PreviousPhoto.IsEnabled = Neighbor(-1) != null;
+        NextPhoto.IsEnabled = Neighbor(1) != null;
+    }
+    private void Navigate(int direction)
+    {
+        if (Neighbor(direction) is { } row)
+        {
+            vm.Selected = row;
+            if (vm.View == PreviewView.Grid)
+            {
+                var group = gridRows.FirstOrDefault(g => g.Any(c => ReferenceEquals(c.Row, row)));
+                if (group is not null) GridFiles.ScrollIntoView(group);
+            }
+            else FileList.ScrollIntoView(row);
+        }
+    }
+    private void PreviousClicked(object sender, RoutedEventArgs e) => Navigate(-1);
+    private void NextClicked(object sender, RoutedEventArgs e) => Navigate(1);
+    private void CloseViewerClicked(object sender, RoutedEventArgs e) => CloseViewer();
+    private void CloseViewer()
+    {
+        viewerLoad?.Cancel(); viewerLoad = null;
+        ViewerOverlay.Visibility = Visibility.Collapsed;
+        ViewerImage.Source = null;
+        if (vm.View == PreviewView.Grid) GridFiles.Focus(FocusState.Programmatic);
+        else FileList.Focus(FocusState.Programmatic);
+    }
+    private void ViewerKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape) { CloseViewer(); e.Handled = true; }
+        else if (e.Key == VirtualKey.Left) { Navigate(-1); e.Handled = true; }
+        else if (e.Key == VirtualKey.Right) { Navigate(1); e.Handled = true; }
+    }
+    private void FitClicked(object sender, RoutedEventArgs e) { fitImage = true; ApplyZoom(); }
+    private void ActualSizeClicked(object sender, RoutedEventArgs e) { fitImage = false; zoom = 1; ApplyZoom(); }
+    private void ZoomOutClicked(object sender, RoutedEventArgs e) { fitImage = false; zoom = Math.Max(.05, zoom / 1.25); ApplyZoom(); }
+    private void ZoomInClicked(object sender, RoutedEventArgs e) { fitImage = false; zoom = Math.Min(8, zoom * 1.25); ApplyZoom(); }
+    private void ViewerSizeChanged(object sender, SizeChangedEventArgs e) { if (fitImage) ApplyZoom(); }
+    private void ViewerImageOpened(object sender, RoutedEventArgs e) => ApplyZoom();
+    private void ApplyZoom()
+    {
+        if (ViewerImage.Source is not BitmapImage { PixelWidth: > 0, PixelHeight: > 0 } bitmap) return;
+        var scale = XamlRoot?.RasterizationScale ?? 1;
+        var width = bitmap.PixelWidth / scale;
+        var height = bitmap.PixelHeight / scale;
+        if (fitImage) zoom = Math.Max(.001, Math.Min(ViewerScroll.ActualWidth / width, ViewerScroll.ActualHeight / height));
+        ViewerImage.Width = width * zoom; ViewerImage.Height = height * zoom;
+        ZoomLabel.Text = $"{zoom:P0}" + (fitImage ? " (Fit)" : "");
+    }
 
     private void UpdateProgress()
     {

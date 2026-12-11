@@ -86,7 +86,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y xvfb libx11-6 libxext6 libxi6 libxrandr2 libxcursor1 libgl1 libfontconfig1 dbus-x11 xdotool scrot imagemagick
       - name: Uno window smoke test (Linux)
         if: runner.os == 'Linux'
-        run: xvfb-run -a dbus-run-session -- pwsh -File scripts/uno-smoke.ps1
+        run: xvfb-run -a dbus-run-session -- pwsh -File scripts/uno-smoke.ps1 -CheckVirtualization
       - name: Uno window and native picker smoke test (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -114,7 +114,7 @@ jobs:
         shell: pwsh
         run: |
           launchctl print "gui/$(id -u)" 2>/dev/null | Out-Null
-          if ($LASTEXITCODE -eq 0) { ./scripts/uno-smoke.ps1 }
+          if ($LASTEXITCODE -eq 0) { ./scripts/uno-smoke.ps1 -CheckVirtualization }
           else { Write-Host "No graphical macOS login session; runtime smoke test not performed." }
       - name: Report planning benchmark
         shell: pwsh

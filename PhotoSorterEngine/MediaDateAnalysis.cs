@@ -29,10 +29,13 @@ public sealed record MediaDateCandidate(
 
 public sealed record MediaDateDiagnostic(MediaDateDiagnosticCode Code, string Message);
 
+public sealed record MediaProperty(string Name, string Value);
+
 public sealed record MediaDateAnalysis(
     MediaDateCandidate? Selected, IReadOnlyList<MediaDateCandidate> Candidates,
     IReadOnlyList<MediaDateDiagnostic> Diagnostics)
 {
+    public IReadOnlyList<MediaProperty> Properties { get; init; } = [];
     public DateOnly? OrganizationDate => Selected?.Date;
     public IptcChecksumState IptcChecksum { get; init; }
 }

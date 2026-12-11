@@ -70,6 +70,7 @@ public sealed class ImportPlan
     public ImmutableArray<ImportDiagnostic> Diagnostics { get; }
     public ImmutableDictionary<ImportAction, int> Statistics { get; }
     public ImmutableDictionary<string, int> DestinationFolders { get; }
+    public ImmutableDictionary<int, string> DestinationFolderKeys { get; }
     internal ImportPlan(ImportOptions options, IEnumerable<ImportItem> items, IEnumerable<ImportDiagnostic> diagnostics,
         string? sourceRootIdentity, string? destinationRootIdentity, Func<string, string> destinationKey)
     {
@@ -79,9 +80,11 @@ public sealed class ImportPlan
         Items = items.ToImmutableArray();
         Diagnostics = diagnostics.Concat(Items.SelectMany(i => i.Diagnostics)).ToImmutableArray();
         Statistics = Items.GroupBy(i => i.Action).ToImmutableDictionary(g => g.Key, g => g.Count());
-        DestinationFolders = Items.Where(i => i.Destination != null)
-            .GroupBy(i => destinationKey(Path.GetDirectoryName(i.Destination!)!))
-            .ToImmutableDictionary(g => Path.GetDirectoryName(g.First().Destination!)!, g => g.Count());
+        var folderGroups = Items.Where(i => i.Destination != null)
+            .GroupBy(i => destinationKey(Path.GetDirectoryName(i.Destination!)!)).ToArray();
+        DestinationFolders = folderGroups.ToImmutableDictionary(g => Path.GetDirectoryName(g.First().Destination!)!, g => g.Count());
+        DestinationFolderKeys = folderGroups.SelectMany(g => g.Select(i => (i.Id, g.Key)))
+            .ToImmutableDictionary(i => i.Id, i => i.Key);
     }
     public bool IsCurrent(ImportOptions options) => Options.Matches(options);
 }
