@@ -81,9 +81,11 @@ try {
     }
     if ($IsMacOS) {
         New-Item -ItemType Directory -Force TestResults | Out-Null
-        Write-Host "Workbench layout: $(Wait-Marker $layoutMarker 30)"
+        $layout = Wait-Marker $layoutMarker 30
+        Write-Host "Workbench layout: $layout"
         Write-Host "Native window: $(Wait-Marker "$layoutMarker.window" 30)"
-        & swift scripts/uno-window-smoke.macos.swift $appId TestResults/uno-window-macos.png
+        if ($layout -notmatch 'page=([0-9.]+)x') { throw "Missing XAML width in layout marker: $layout" }
+        & swift scripts/uno-window-smoke.macos.swift $appId TestResults/uno-window-macos.png $Matches[1]
         if ($LASTEXITCODE) { throw "macOS window rendering check failed ($LASTEXITCODE)" }
     }
     if ($CheckPicker) {

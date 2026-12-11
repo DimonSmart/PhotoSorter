@@ -3,8 +3,9 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-guard CommandLine.arguments.count == 3, let pid = Int(CommandLine.arguments[1]) else {
-    fatalError("Expected application PID and screenshot path")
+guard CommandLine.arguments.count == 4, let pid = Int(CommandLine.arguments[1]),
+      let xamlWidth = Double(CommandLine.arguments[3]) else {
+    fatalError("Expected application PID, screenshot path, and XAML width")
 }
 let path = CommandLine.arguments[2]
 let deadline = Date().addingTimeInterval(30)
@@ -29,6 +30,9 @@ guard let id = windowID else { fatalError("No visible application window") }
 let displayBounds = CGDisplayBounds(CGMainDisplayID())
 guard !windowBounds.isEmpty, displayBounds.insetBy(dx: -1, dy: -1).contains(windowBounds) else {
     fatalError("Application window \(windowBounds) extends outside display \(displayBounds)")
+}
+guard abs(windowBounds.width - xamlWidth) <= 3 else {
+    fatalError("Native window width \(windowBounds.width) differs from XAML width \(xamlWidth)")
 }
 Thread.sleep(forTimeInterval: 3)
 
