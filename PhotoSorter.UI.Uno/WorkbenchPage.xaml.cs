@@ -195,6 +195,22 @@ public sealed partial class WorkbenchPage : Page
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         if (await PreviewImages.LoadAsync(vm.Selected!, 256, timeout.Token) is not { PixelWidth: > 0 })
             throw new InvalidOperationException("Moved photo could not be decoded at its destination.");
+        var videoFixture = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_VIDEO");
+        if (!string.IsNullOrEmpty(videoFixture))
+        {
+            vm.NextImport();
+            File.Copy(videoFixture, Path.Combine(source, "video.mp4"));
+            DestinationBox.Text = copyDestination;
+            ModeBox.SelectedItem = ImportMode.Copy;
+            ConfigurationChanged(this, new RoutedEventArgs());
+            await vm.AnalyzeAsync();
+            var video = vm.Files.Single();
+            if (!video.Item.DateAnalysis!.Candidates.Any(c => c.Source == MediaDateSource.FFmpeg && c.Date.HasValue))
+                throw new InvalidOperationException("FFmpeg video metadata missing.");
+            using var videoTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            if (await PreviewImages.LoadAsync(video, 256, videoTimeout.Token) is not { PixelWidth: > 0, PixelHeight: > 0 })
+                throw new InvalidOperationException("FFmpeg video thumbnail failed.");
+        }
         File.WriteAllText(marker, "Copy Move Results OK");
     }
 

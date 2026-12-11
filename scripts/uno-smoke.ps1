@@ -1,4 +1,4 @@
-param([switch]$CheckPicker, [switch]$CheckVirtualization, [ValidateSet('Light', 'Dark')][string]$ExpectedTheme)
+param([string]$Executable, [switch]$CheckPicker, [switch]$CheckVirtualization, [ValidateSet('Light', 'Dark')][string]$ExpectedTheme)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ("photosorter-smoke-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $root | Out-Null
@@ -24,7 +24,10 @@ if ($CheckVirtualization) {
 }
 $project = "PhotoSorter.UI.Uno/PhotoSorter.UI.Uno.csproj"
 $arguments = @("run", "--project", $project, "-f", "net10.0-desktop", "-c", "Release", "--no-build", "--no-restore")
-$process = Start-Process dotnet -ArgumentList $arguments -PassThru
+$env:PHOTOSORTER_SMOKE_VIDEO = (Resolve-Path 'PhotoSorterEngineTests/TestData/smoke.mp4').Path
+$process = if ($Executable) {
+    Start-Process -FilePath (Resolve-Path $Executable).Path -WorkingDirectory $root -PassThru
+} else { Start-Process dotnet -ArgumentList $arguments -PassThru }
 $appId = $null
 function Wait-Marker([string]$path, [int]$seconds) {
     $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
@@ -118,5 +121,5 @@ try {
     if ($appId) { Stop-Process -Id $appId -Force -ErrorAction SilentlyContinue }
     if (!$process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item Env:PHOTOSORTER_SMOKE_MARKER,Env:PHOTOSORTER_SMOKE_PICKER_MARKER,Env:PHOTOSORTER_SMOKE_VIRTUALIZATION_MARKER,Env:PHOTOSORTER_SMOKE_THEME_MARKER,Env:PHOTOSORTER_SMOKE_LAYOUT_MARKER,Env:PHOTOSORTER_SMOKE_SETTINGS_PATH -ErrorAction SilentlyContinue
+    Remove-Item Env:PHOTOSORTER_SMOKE_MARKER,Env:PHOTOSORTER_SMOKE_PICKER_MARKER,Env:PHOTOSORTER_SMOKE_VIRTUALIZATION_MARKER,Env:PHOTOSORTER_SMOKE_THEME_MARKER,Env:PHOTOSORTER_SMOKE_LAYOUT_MARKER,Env:PHOTOSORTER_SMOKE_SETTINGS_PATH,Env:PHOTOSORTER_SMOKE_VIDEO -ErrorAction SilentlyContinue
 }
