@@ -120,7 +120,9 @@ public sealed class WorkbenchTests : IDisposable
     [Fact] public async Task UI15_Selection()
     {
         var path = AddMedia(); var vm = Create(); await vm.AnalyzeAsync(); vm.Selected = vm.Files[0];
-        Assert.Contains(path, vm.Properties); vm.Selected = null; Assert.Equal("Select a file", vm.Properties);
+        Assert.Contains(path, vm.Properties);
+        Assert.Contains($"Timezone certainty: {vm.Selected!.Item.DateAnalysis!.Selected!.TimeZoneCertainty}", vm.Properties);
+        vm.Selected = null; Assert.Equal("Select a file", vm.Properties);
     }
     [Fact] public async Task UI16_DateCandidates()
     {

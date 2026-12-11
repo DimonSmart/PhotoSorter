@@ -135,7 +135,7 @@ public sealed partial class WorkbenchPage : Page
     {
         if (!initialized) return;
         ConfigurationPanel.MinWidth = Math.Max(620, e.NewSize.Width - 24);
-        Workspace.MinWidth = Math.Max(760, e.NewSize.Width - 24);
+        Workspace.Width = Math.Max(760, e.NewSize.Width - 24);
     }
 
     private void ApplyWidths()

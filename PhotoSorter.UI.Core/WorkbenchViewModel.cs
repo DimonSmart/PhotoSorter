@@ -212,7 +212,7 @@ public sealed class WorkbenchViewModel : ObservableObject
         set { if (SetProperty(ref selected, value)) { OnPropertyChanged(nameof(Properties)); OnPropertyChanged(nameof(Dates)); } }
     }
     public string Properties => Selected?.Item is not { } i ? "Select a file" :
-        $"{Path.GetFileName(i.Source)}\nSource: {i.Source}\nDestination: {i.Destination ?? "Unassigned"}\nSize: {i.Size?.ToString("N0") ?? "Unknown"} bytes\nType: {i.MediaType}\nAction: {i.Action}\nReason: {i.Reason}\nOrganization date: {i.DateAnalysis?.OrganizationDate}\nSelected source: {i.DateAnalysis?.Selected?.Source} / {i.DateAnalysis?.Selected?.TagName}\n" +
+        $"{Path.GetFileName(i.Source)}\nSource: {i.Source}\nDestination: {i.Destination ?? "Unassigned"}\nSize: {i.Size?.ToString("N0") ?? "Unknown"} bytes\nType: {i.MediaType}\nAction: {i.Action}\nReason: {i.Reason}\nOrganization date: {i.DateAnalysis?.OrganizationDate}\nSelected source: {i.DateAnalysis?.Selected?.Source} / {i.DateAnalysis?.Selected?.TagName}\nTimezone certainty: {i.DateAnalysis?.Selected?.TimeZoneCertainty.ToString() ?? "Unknown"}\n" +
         string.Join("\n", i.Diagnostics.Select(d => $"{(d.IsError ? "Error" : "Warning")}: {d.Message}"));
     public string Dates => Selected?.Item is not { } i ? "Select a file" : i.DateAnalysis is not { } a ? "No date analysis" :
         $"Organization date: {a.OrganizationDate?.ToString("yyyy-MM-dd") ?? "None"}\n\n" +
