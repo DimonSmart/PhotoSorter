@@ -65,7 +65,29 @@ internal static class PreviewImages
             var size = codec.GetScaledDimensions((float)request.MaxPixels / Math.Max(info.Width, info.Height));
             info = new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         }
-        return SKBitmap.Decode(codec, info);
+        var decoded = SKBitmap.Decode(codec, info);
+        if (decoded is null || codec.EncodedOrigin == SKEncodedOrigin.TopLeft) return decoded;
+        using (decoded)
+        {
+            var origin = codec.EncodedOrigin;
+            bool swapped = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or
+                SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
+            var oriented = new SKBitmap(swapped ? decoded.Height : decoded.Width, swapped ? decoded.Width : decoded.Height);
+            using var canvas = new SKCanvas(oriented);
+            canvas.Clear(SKColors.Transparent);
+            switch (origin)
+            {
+                case SKEncodedOrigin.TopRight: canvas.Translate(decoded.Width, 0); canvas.Scale(-1, 1); break;
+                case SKEncodedOrigin.BottomRight: canvas.Translate(decoded.Width, decoded.Height); canvas.RotateDegrees(180); break;
+                case SKEncodedOrigin.BottomLeft: canvas.Translate(0, decoded.Height); canvas.Scale(1, -1); break;
+                case SKEncodedOrigin.LeftTop: canvas.RotateDegrees(90); canvas.Scale(1, -1); break;
+                case SKEncodedOrigin.RightTop: canvas.Translate(decoded.Height, 0); canvas.RotateDegrees(90); break;
+                case SKEncodedOrigin.RightBottom: canvas.Translate(decoded.Height, decoded.Width); canvas.RotateDegrees(90); canvas.Scale(-1, 1); break;
+                case SKEncodedOrigin.LeftBottom: canvas.Translate(0, decoded.Width); canvas.RotateDegrees(-90); break;
+            }
+            canvas.DrawBitmap(decoded, new SKRect(0, 0, decoded.Width, decoded.Height), new SKSamplingOptions(SKFilterMode.Linear));
+            return oriented;
+        }
     }
 
     private static SKBitmap? DecodeVideo(string path)

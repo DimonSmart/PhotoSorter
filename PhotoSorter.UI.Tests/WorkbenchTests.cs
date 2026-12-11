@@ -268,7 +268,6 @@ public sealed class WorkbenchTests : IDisposable
     {
         AddMedia();
         var vm = Create(); await vm.AnalyzeAsync();
-        var target = vm.Files[0].Destination;
         var year = vm.Folders[0].Children[0].Path!;
         File.WriteAllText(year, "blocks destination directory");
         await vm.AnalyzeAsync();
@@ -290,6 +289,20 @@ public sealed class WorkbenchTests : IDisposable
         Assert.Null(vm.Selected); Assert.Equal("Select a file", vm.Properties);
         vm.Selected = vm.Files[0];
         Assert.Equal(ImportAction.Move, vm.Selected!.Item.Action);
+    }
+
+    [Fact] public async Task RootDestinationAndAllFilesAreDistinct()
+    {
+        AddMedia();
+        var vm = Create(); vm.Update(Settings with { Pattern = "" });
+        await vm.AnalyzeAsync();
+        Assert.Equal(WorkbenchState.Ready, vm.State);
+        var root = vm.Folders[0];
+        var direct = Assert.Single(root.Children);
+        Assert.Equal(".", direct.Label);
+        vm.Folder = direct;
+        Assert.Single(vm.Files);
+        Assert.Equal("", vm.CurrentPlan!.DestinationFolderKeys[vm.Files[0].Item.Id]);
     }
 
     [Theory]

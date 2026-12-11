@@ -17,6 +17,7 @@ public sealed class FolderNode(string label, string? path, int count = 0)
 {
     public string Label { get; } = label;
     public string? Path { get; } = path;
+    internal string? Key { get; init; }
     public int Count { get; set; } = count;
     public List<FolderNode> Children { get; } = [];
     public int Warnings { get; set; }
@@ -199,17 +200,38 @@ public sealed class WorkbenchViewModel : ObservableObject
         {
             Add(root, row);
             if (row.Item.Destination is not { } target) { Add(unassigned, row); continue; }
-            var directory = Path.GetDirectoryName(target)!;
-            var relative = Path.GetRelativePath(plan.Options.DestinationDirectory, directory);
+            var key = plan.DestinationFolderKeys[row.Item.Id];
+            var keyParts = key.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var labels = new Stack<string>();
+            var current = Path.GetDirectoryName(target)!;
+            for (var i = 0; i < keyParts.Length; i++)
+            {
+                labels.Push(Path.GetFileName(current));
+                current = Path.GetDirectoryName(current)!;
+            }
             var node = root;
             var path = plan.Options.DestinationDirectory;
-            foreach (var part in relative.Split(Path.DirectorySeparatorChar))
+            var prefix = "";
+            if (keyParts.Length == 0)
             {
-                path = Path.GetFullPath(Path.Combine(path, part));
-                if (!lookup.TryGetValue(path, out var child))
+                if (!lookup.TryGetValue("", out var direct))
                 {
-                    child = new(part, path);
-                    lookup.Add(path, child);
+                    direct = new FolderNode(".", path) { Key = "" };
+                    lookup.Add("", direct);
+                    root.Children.Add(direct);
+                }
+                Add(direct, row);
+                continue;
+            }
+            foreach (var part in keyParts)
+            {
+                var label = labels.Pop();
+                path = Path.Combine(path, label);
+                prefix += "/" + part;
+                if (!lookup.TryGetValue(prefix, out var child))
+                {
+                    child = new FolderNode(label, path) { Key = prefix };
+                    lookup.Add(prefix, child);
                     node.Children.Add(child);
                 }
                 Add(child, row);
@@ -278,9 +300,8 @@ public sealed class WorkbenchViewModel : ObservableObject
         {
             null => true,
             "" => r.Item.Destination == null,
-            var path => r.Item.Destination != null && (folder.Label == "." ?
-                string.Equals(path, Path.GetDirectoryName(r.Item.Destination), StringComparison.Ordinal) :
-                IsWithin(path, Path.GetDirectoryName(r.Item.Destination)!))
+            _ => CurrentPlan?.DestinationFolderKeys.TryGetValue(r.Item.Id, out var key) == true &&
+                (key == folder.Key || (folder.Key is { Length: > 0 } prefix && key.StartsWith(prefix + "/", StringComparison.Ordinal)))
         }) && r.Name.Contains(search, StringComparison.OrdinalIgnoreCase) && MatchesFilter(r));
         IOrderedEnumerable<FileRow> Order<T>(Func<FileRow, T> key, IComparer<T>? comparer = null) =>
             descending ? matching.OrderByDescending(key, comparer) : matching.OrderBy(key, comparer);
@@ -310,12 +331,6 @@ public sealed class WorkbenchViewModel : ObservableObject
         PreviewFilter.Errors => row.HasError,
         _ => true
     };
-
-    private static bool IsWithin(string root, string path)
-    {
-        var relative = Path.GetRelativePath(root, path);
-        return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
-    }
 
     public FileRow? Selected
     {

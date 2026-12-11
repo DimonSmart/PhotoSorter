@@ -177,7 +177,7 @@
                         <TextBlock x:Name="DetailsName" FontWeight="SemiBold" TextWrapping="Wrap"/>
                         <TextBlock x:Name="DetailsAction" FontSize="12" TextWrapping="Wrap"/>
                     </StackPanel>
-                    <Pivot Grid.Row="3">
+                    <Pivot x:Name="DetailsPivot" Grid.Row="3">
                         <PivotItem>
                             <PivotItem.Header><TextBlock Text="Properties" FontSize="14"/></PivotItem.Header>
                             <ScrollViewer><TextBlock Text="{Binding Properties}" TextWrapping="Wrap"/></ScrollViewer>

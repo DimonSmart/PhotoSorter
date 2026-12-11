@@ -108,11 +108,18 @@ public sealed partial class WorkbenchPage : Page
                 vm.Search = first.Name;
                 if (!vm.Files.Contains(first)) throw new InvalidOperationException("Search removed matching selection.");
                 vm.Search = "";
+                await Task.Delay(1000);
                 var realized = Enumerable.Range(0, FileList.Items.Count).Count(i => FileList.ContainerFromIndex(i) != null);
                 if (FileList.Items.Count > 0) FileList.ScrollIntoView(FileList.Items[^1]);
                 await Task.Delay(1000);
                 var lastRealized = FileList.Items.Count > 0 && FileList.ContainerFromIndex(FileList.Items.Count - 1) != null;
-                File.WriteAllText(virtualizationMarker, $"{FileList.Items.Count} {realized} {vm.State} {lastRealized} {gridRealized}");
+                var tableCount = FileList.Items.Count;
+                vm.View = PreviewView.Grid;
+                vm.Selected = first;
+                if (gridRows.Length > 0) GridFiles.ScrollIntoView(gridRows[0]);
+                DetailsPivot.SelectedIndex = 1;
+                await Task.Delay(1000);
+                File.WriteAllText(virtualizationMarker, $"{tableCount} {realized} {vm.State} {lastRealized} {gridRealized}");
             }
             var pickerMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_PICKER_MARKER");
             if (!string.IsNullOrEmpty(pickerMarker))
