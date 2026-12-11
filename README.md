@@ -65,3 +65,15 @@ For a compatible shared build, set the environment variable `PHOTOSORTER_FFMPEG_
 CI targets Windows (all eight projects), macOS and Linux (engine, CLI and tests). Windows legacy graphical interfaces remain in the solution; the planned Uno interface is not yet implemented. Windows x64 video smoke coverage uses a generated tiny MP4 (FFmpeg lavfi color, MPEG-4 codec, creation_time 2020-01-02T03:04:05Z). The other platforms explicitly skip the bundled native video test. See Actions for actual build and test status.
 
 `pwsh ./scripts/cli-smoke.ps1` checks Help, published launch, dry run and file copy/move with disposable data and an intentionally missing FFmpeg directory.
+
+## Uno Preview Workbench (stage 4)
+
+Install the .NET 10 SDK and the [Uno Skia Desktop prerequisites](https://platform.uno/docs/articles/features/using-skia-desktop.html) for your operating system. From the repository root:
+
+```sh
+dotnet run --project PhotoSorter.UI.Uno/PhotoSorter.UI.Uno.csproj -f net10.0-desktop
+```
+
+Choose two existing directories (they may be identical), configure import options and select **Analyze**. The workbench displays the actual plan, folder navigation, file properties and date candidates. No source or destination media is modified; Execute is intentionally disabled until stage 6. Preview defaults to enabled. Settings are stored in the user's local application data directory under `PhotoSorter/workbench.json`; plans are never persisted.
+
+Headless tests: `dotnet test PhotoSorter.UI.Tests/PhotoSorter.UI.Tests.csproj`. For a desktop smoke test, build Release and run `pwsh -File scripts/uno-smoke.ps1` in a graphical session (Linux CI uses Xvfb). Windows CI additionally drives the real native picker with UI Automation; locally run `pwsh -File scripts/uno-smoke.ps1 -CheckPicker` in an interactive Windows session. Linux CI checks that a visible X11 window exists and saves a screenshot. macOS CI attempts a runtime smoke test if a graphical login session is present. Also manually check cancellation, panel resizing, light/dark system themes and window restoration on each desktop OS. A successful build alone does not establish that the UI or native picker works.

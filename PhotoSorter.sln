@@ -24,12 +24,30 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PhotoSorter.UI.WinForm", "P
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PhotoSorter.CLI", "PhotoSorter.CLI\PhotoSorter.CLI.csproj", "{0B0E34C9-E9BD-42E7-B579-2C6767EDBA00}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PhotoSorter.UI.Core", "PhotoSorter.UI.Core\PhotoSorter.UI.Core.csproj", "{FE3D0937-9FD3-480E-A87B-F172A97D7F73}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PhotoSorter.UI.Uno", "PhotoSorter.UI.Uno\PhotoSorter.UI.Uno.csproj", "{DD35B34E-E72D-4D47-91C5-8BFD3851E72D}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PhotoSorter.UI.Tests", "PhotoSorter.UI.Tests\PhotoSorter.UI.Tests.csproj", "{3B7A58F1-4B0D-42B7-B2D4-ED1CD6D5E9E9}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
 		Release|Any CPU = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{FE3D0937-9FD3-480E-A87B-F172A97D7F73}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FE3D0937-9FD3-480E-A87B-F172A97D7F73}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FE3D0937-9FD3-480E-A87B-F172A97D7F73}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FE3D0937-9FD3-480E-A87B-F172A97D7F73}.Release|Any CPU.Build.0 = Release|Any CPU
+		{DD35B34E-E72D-4D47-91C5-8BFD3851E72D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{DD35B34E-E72D-4D47-91C5-8BFD3851E72D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{DD35B34E-E72D-4D47-91C5-8BFD3851E72D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{DD35B34E-E72D-4D47-91C5-8BFD3851E72D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3B7A58F1-4B0D-42B7-B2D4-ED1CD6D5E9E9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3B7A58F1-4B0D-42B7-B2D4-ED1CD6D5E9E9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3B7A58F1-4B0D-42B7-B2D4-ED1CD6D5E9E9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3B7A58F1-4B0D-42B7-B2D4-ED1CD6D5E9E9}.Release|Any CPU.Build.0 = Release|Any CPU
 		{564EEBFD-C204-46A3-B6C5-2B78B9DB6859}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{564EEBFD-C204-46A3-B6C5-2B78B9DB6859}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{564EEBFD-C204-46A3-B6C5-2B78B9DB6859}.Release|Any CPU.ActiveCfg = Release|Any CPU
