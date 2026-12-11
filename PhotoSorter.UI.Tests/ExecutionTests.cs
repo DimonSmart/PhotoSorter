@@ -199,6 +199,62 @@ public sealed class ExecutionTests : IDisposable
     }
 
     [Fact]
+    public async Task EX13_PartialSuccessIsExplicit()
+    {
+        var source = Add();
+        var sidecar = Path.ChangeExtension(source, ".xmp");
+        File.WriteAllText(sidecar, "metadata");
+        var fs = new FileSystem();
+        var faulty = ForwardingProxy<IFile>.Wrap(fs.File, (method, args) =>
+        {
+            if (method.Name == "Delete" && Equals(args?[0], sidecar)) throw new IOException("Injected cleanup failure");
+            return (false, null);
+        });
+        var wrapper = ForwardingProxy<IFileSystem>.Wrap(fs, (method, args) =>
+            method.Name == "get_File" ? (true, faulty) : (false, null));
+        var executor = new ImportExecutor(wrapper, new PhysicalFileIdentityProvider());
+        var vm = Create(mode: ImportMode.Move, execute: executor.Execute);
+        vm.Update(vm.Settings with { Sidecars = "xmp" });
+        await vm.AnalyzeAsync();
+        await vm.ExecuteAsync();
+        var row = Assert.Single(vm.Files);
+        Assert.Equal(ImportStatus.PartialSuccess, row.Result!.Status);
+        Assert.True(row.HasError);
+        vm.Selected = row;
+        Assert.Contains("PartialSuccess", vm.Properties);
+        Assert.Contains("Injected cleanup failure", vm.Properties);
+        Assert.Contains("Retained", vm.Properties);
+        Assert.True(File.Exists(sidecar));
+        Assert.False(File.Exists(source));
+        Assert.True(File.Exists(row.ImagePath));
+    }
+
+    public class ForwardingProxy<T> : System.Reflection.DispatchProxy where T : class
+    {
+        private T inner = null!;
+        private Func<System.Reflection.MethodInfo, object?[]?, (bool Handled, object? Value)> intercept = null!;
+        public static T Wrap(T inner, Func<System.Reflection.MethodInfo, object?[]?, (bool Handled, object? Value)> intercept)
+        {
+            var proxy = Create<T, ForwardingProxy<T>>();
+            var state = (ForwardingProxy<T>)(object)proxy;
+            state.inner = inner;
+            state.intercept = intercept;
+            return proxy;
+        }
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
+        {
+            var (handled, value) = intercept(targetMethod!, args);
+            if (handled) return value;
+            try { return targetMethod!.Invoke(inner, args); }
+            catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is not null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                throw;
+            }
+        }
+    }
+
+    [Fact]
     public async Task EX16_EX17_ResultStatisticsAndFilters()
     {
         Add(); Add("second.jpg");

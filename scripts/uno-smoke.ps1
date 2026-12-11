@@ -50,6 +50,9 @@ try {
             throw "File list did not virtualize 500 planned items: $result"
         }
         Write-Host "Both views virtualized 500 items (table $($result[1]), grid $($result[4]) realized containers); thumbnail, details, selection and viewer checks passed."
+        $importResult = (Wait-Marker "$virtualizationMarker.import" 90).Trim()
+        if ($importResult -ne "Copy Move Results OK") { throw "Uno import smoke failed: $importResult" }
+        Write-Host "Uno Copy, Move, result details and moved photo decoding passed."
     }
     if ($IsLinux) {
         $window = $null

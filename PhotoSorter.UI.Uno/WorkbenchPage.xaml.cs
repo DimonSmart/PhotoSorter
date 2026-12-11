@@ -121,6 +121,7 @@ public sealed partial class WorkbenchPage : Page
                 DetailsPivot.SelectedIndex = 1;
                 await Task.Delay(1000);
                 File.WriteAllText(virtualizationMarker, $"{tableCount} {realized} {vm.State} {lastRealized} {gridRealized}");
+                await SmokeImportAsync(virtualizationMarker + ".import");
             }
             var pickerMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_PICKER_MARKER");
             if (!string.IsNullOrEmpty(pickerMarker))
@@ -133,6 +134,48 @@ public sealed partial class WorkbenchPage : Page
                 File.WriteAllText(pickerMarker, string.IsNullOrEmpty(PickerError.Text) ? SourceBox.Text : "ERROR: " + PickerError.Text);
             }
         });
+    }
+
+    private async Task SmokeImportAsync(string marker)
+    {
+        var root = Path.GetDirectoryName(marker)!;
+        var fixture = vm.CurrentPlan!.Items[0].Source;
+        var source = Path.Combine(root, "import-source");
+        var copyDestination = Path.Combine(root, "import-copy");
+        var moveDestination = Path.Combine(root, "import-move");
+        Directory.CreateDirectory(source);
+        Directory.CreateDirectory(copyDestination);
+        Directory.CreateDirectory(moveDestination);
+        var photo = Path.Combine(source, "photo.jpg");
+        File.Copy(fixture, photo);
+        SourceBox.Text = source;
+        DestinationBox.Text = copyDestination;
+        ModeBox.SelectedItem = ImportMode.Copy;
+        PreviewBox.IsChecked = true;
+        await vm.AnalyzeAsync();
+        if (!ExecuteButton.IsEnabled || vm.CurrentPlan == null)
+            throw new InvalidOperationException("Preview execution button unavailable.");
+        var copyPlan = vm.CurrentPlan;
+        await vm.ExecuteCommand.ExecuteAsync(null);
+        var copy = vm.LastResult?.Items.Single();
+        if (copy?.Status != ImportStatus.Copied || !File.Exists(photo) || !File.Exists(copy.Destination) ||
+            vm.LastResult!.PlanId != copyPlan.Id || ExecuteButton.IsEnabled || FolderHeader.Text != "Result categories")
+            throw new InvalidOperationException("Uno Copy result mismatch.");
+        vm.NextImport();
+        DestinationBox.Text = moveDestination;
+        ModeBox.SelectedItem = ImportMode.Move;
+        await vm.AnalyzeAsync();
+        await vm.ExecuteCommand.ExecuteAsync(null);
+        var move = vm.LastResult?.Items.Single();
+        if (move?.Status != ImportStatus.Moved || File.Exists(photo) || !File.Exists(move.Destination))
+            throw new InvalidOperationException("Uno Move result mismatch.");
+        vm.Selected = vm.Files.Single();
+        if (!DetailsAction.Text.Contains("Moved") || !vm.Properties.Contains(move.Destination!))
+            throw new InvalidOperationException("Uno result details did not update.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        if (await PreviewImages.LoadAsync(vm.Selected!, 256, timeout.Token) is not { PixelWidth: > 0 })
+            throw new InvalidOperationException("Moved photo could not be decoded at its destination.");
+        File.WriteAllText(marker, "Copy Move Results OK");
     }
 
     private void ConfigurationChanged(object sender, RoutedEventArgs e)

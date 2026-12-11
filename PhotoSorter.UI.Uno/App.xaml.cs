@@ -35,6 +35,7 @@ public partial class App : Application
         var page = new WorkbenchPage(vm, services.GetRequiredService<IFolderSelection>());
         window = new Window { Title = "PhotoSorter — Preview Workbench", Content = page };
         page.Loaded += RestoreWindowSize;
+        window.Activated += (_, _) => vm.RefreshValidation();
         window.Activate();
         void RestoreWindowSize(object sender, RoutedEventArgs eventArgs)
         {
