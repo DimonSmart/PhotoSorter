@@ -48,7 +48,8 @@ public class FileCreationDatetimeExtractor : IFileCreationDatetimeExtractor
             try { directories = ImageMetadataReader.ReadMetadata(stream, fileName); }
             catch (Exception ex) { diagnostics.Add(new(MediaDateDiagnosticCode.MetadataReadFailed, ex.Message)); }
             CollectDirectories(directories, candidates, diagnostics);
-            properties = CollectProperties(directories);
+            try { properties = CollectProperties(directories); }
+            catch (Exception) { /* Optional display metadata must not change date selection. */ }
             if (directories.OfType<IptcDirectory>().Any())
             {
                 var digest = directories.OfType<PhotoshopDirectory>()

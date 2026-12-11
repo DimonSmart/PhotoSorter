@@ -168,5 +168,129 @@ public sealed class WorkbenchTests : IDisposable
         var vm = Create(); await vm.AnalyzeAsync(); Assert.Equal(WorkbenchState.Empty, vm.State); Assert.Empty(vm.Files);
     }
 
+
+    [Fact] public async Task DeepFolderTreeUsesPlanAndCounts()
+    {
+        AddMedia();
+        File.Copy(Path.Combine(Source, "test.jpg"), Path.Combine(Source, "second.jpg"));
+        var vm = Create(); vm.Update(Settings with { Pattern = "%YYYY%/%MM%/%dd%" });
+        await vm.AnalyzeAsync();
+        var all = vm.Folders[0];
+        Assert.Equal(2, all.Count);
+        var year = Assert.Single(all.Children);
+        var month = Assert.Single(year.Children);
+        var day = Assert.Single(month.Children);
+        Assert.Equal(2, day.Count);
+        Assert.All(vm.CurrentPlan!.Items, i => Assert.Equal(day.Path, Path.GetDirectoryName(i.Destination)));
+        vm.Folder = month;
+        Assert.Equal(2, vm.Files.Count);
+        Assert.Empty(Directory.GetFileSystemEntries(Destination));
+    }
+
+    [Fact] public async Task SearchFolderAndActionCombineWithoutChangingPlan()
+    {
+        AddMedia();
+        File.Copy(Path.Combine(Source, "test.jpg"), Path.Combine(Source, "second.jpg"));
+        var vm = Create(); await vm.AnalyzeAsync();
+        var plan = vm.CurrentPlan;
+        var first = vm.Files.Single(f => f.Name == "test.jpg");
+        vm.Folder = vm.Folders[0].Children[0];
+        vm.Filter = PreviewFilter.ToCopy; vm.Search = "TEST.JPG";
+        Assert.Same(first, Assert.Single(vm.Files));
+        Assert.Equal("1 / 2 files", vm.FileCount);
+        vm.Filter = PreviewFilter.ToMove;
+        Assert.Empty(vm.Files); Assert.Equal("No matching files.", vm.PreviewMessage);
+        vm.Filter = PreviewFilter.ToCopy; Assert.Same(first, Assert.Single(vm.Files));
+        Assert.Same(plan, vm.CurrentPlan);
+    }
+
+    [Fact] public async Task SortingAndViewSwitchRetainSelectionAndRowIdentity()
+    {
+        AddMedia();
+        File.Copy(Path.Combine(Source, "test.jpg"), Path.Combine(Source, "alpha.jpg"));
+        var vm = Create(); await vm.AnalyzeAsync();
+        Assert.Equal(PreviewView.Grid, vm.View);
+        var row = vm.Files[0]; Assert.Equal("alpha.jpg", row.Name);
+        vm.Selected = row;
+        vm.View = PreviewView.Table;
+        vm.Sort = PreviewSort.Name; vm.Descending = true;
+        Assert.Equal("test.jpg", vm.Files[0].Name);
+        Assert.Same(row, vm.Files[1]); Assert.Same(row, vm.Selected);
+        vm.View = PreviewView.Grid;
+        Assert.Same(row, vm.Selected);
+        vm.Search = "test"; Assert.Null(vm.Selected);
+        Assert.Empty(vm.DateCandidates); Assert.Equal("Select a file", vm.Properties);
+    }
+
+    [Fact] public async Task DatesAndPropertiesComeFromEngineAndSurviveSelectionChanges()
+    {
+        AddMedia();
+        File.Copy(Path.Combine(Source, "test.jpg"), Path.Combine(Source, "second.jpg"));
+        var vm = Create(); await vm.AnalyzeAsync();
+        foreach (var row in vm.Files)
+        {
+            vm.Selected = row;
+            var analysis = row.Item.DateAnalysis!;
+            Assert.Same(analysis.Candidates, vm.DateCandidates);
+            var candidate = Assert.Single(vm.DateCandidates.Where(c => c.SelectionStatus == DateSelectionStatus.Selected));
+            Assert.Equal(analysis.Selected, candidate);
+            Assert.Equal(analysis.OrganizationDate, candidate.Date);
+            Assert.Contains(candidate.Date!.Value.ToString("yyyy"), row.Destination);
+            Assert.Contains(row.Item.Source, vm.Properties);
+            Assert.NotEmpty(analysis.Properties);
+            foreach (var property in analysis.Properties) Assert.Contains(property.Value, vm.Properties);
+            Assert.All(vm.DateCandidates, c => Assert.False(string.IsNullOrWhiteSpace(DateReasonText.Describe(c.ReasonCode))));
+        }
+    }
+
+    [Fact] public async Task DuplicateAndConflictFiltersUseActualPlan()
+    {
+        AddMedia();
+        var vm = Create(); await vm.AnalyzeAsync();
+        var target = vm.Files[0].Destination;
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.Copy(Path.Combine(Source, "test.jpg"), target);
+        await vm.AnalyzeAsync();
+        vm.Filter = PreviewFilter.Duplicates;
+        Assert.Equal(ImportAction.SkipIdentical, Assert.Single(vm.Files).Item.Action);
+        vm.Filter = PreviewFilter.Skipped; Assert.Single(vm.Files);
+        File.WriteAllText(target, "different");
+        await vm.AnalyzeAsync();
+        vm.Filter = PreviewFilter.Warnings;
+        var row = Assert.Single(vm.Files);
+        Assert.True(row.HasWarning); Assert.True(row.Item.NameConflictResolved);
+        Assert.Equal(1, vm.Folders[0].Warnings);
+        vm.Selected = row;
+        Assert.Contains("conflict", vm.Properties, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact] public async Task ErrorRowsAndFolderCountsAreVisible()
+    {
+        AddMedia();
+        var vm = Create(); await vm.AnalyzeAsync();
+        var target = vm.Files[0].Destination;
+        var year = vm.Folders[0].Children[0].Path!;
+        File.WriteAllText(year, "blocks destination directory");
+        await vm.AnalyzeAsync();
+        vm.Filter = PreviewFilter.Errors;
+        var row = Assert.Single(vm.Files);
+        Assert.True(row.HasError); Assert.Equal(1, vm.Folders[0].Errors);
+        vm.Selected = row; Assert.Contains("Error", vm.Properties);
+    }
+
+    [Fact] public async Task NewPlanRejectsPreviousSelection()
+    {
+        AddMedia();
+        var vm = Create(); await vm.AnalyzeAsync(); var old = vm.Files[0]; vm.Selected = old;
+        vm.Update(Settings with { Mode = ImportMode.Move });
+        Assert.Equal(WorkbenchState.Stale, vm.State); Assert.Null(vm.Selected);
+        Assert.Empty(vm.DateCandidates);
+        await vm.AnalyzeAsync();
+        vm.Selected = old;
+        Assert.Null(vm.Selected); Assert.Equal("Select a file", vm.Properties);
+        vm.Selected = vm.Files[0];
+        Assert.Equal(ImportAction.Move, vm.Selected!.Item.Action);
+    }
+
     public void Dispose() => Directory.Delete(root, true);
 }

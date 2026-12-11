@@ -155,7 +155,6 @@ public sealed class WorkbenchViewModel : ObservableObject
                 folders = BuildFolders(result, rows);
                 OnPropertyChanged(nameof(Folders));
                 Folder = folders[0];
-                RefreshFiles();
             }
         }
         catch (OperationCanceledException) { State = WorkbenchState.Cancelled; }
@@ -279,7 +278,9 @@ public sealed class WorkbenchViewModel : ObservableObject
         {
             null => true,
             "" => r.Item.Destination == null,
-            var path => r.Item.Destination != null && IsWithin(path, Path.GetDirectoryName(r.Item.Destination)!)
+            var path => r.Item.Destination != null && (folder.Label == "." ?
+                string.Equals(path, Path.GetDirectoryName(r.Item.Destination), StringComparison.Ordinal) :
+                IsWithin(path, Path.GetDirectoryName(r.Item.Destination)!))
         }) && r.Name.Contains(search, StringComparison.OrdinalIgnoreCase) && MatchesFilter(r));
         IOrderedEnumerable<FileRow> Order<T>(Func<FileRow, T> key, IComparer<T>? comparer = null) =>
             descending ? matching.OrderByDescending(key, comparer) : matching.OrderBy(key, comparer);
@@ -294,7 +295,7 @@ public sealed class WorkbenchViewModel : ObservableObject
             _ => Order(r => r.Name, StringComparer.OrdinalIgnoreCase)
         };
         files = ordered.ThenBy(r => r.Item.Id).ToArray();
-        if (selected != null && !files.Contains(selected)) Selected = null;
+        if (selected != null && !files.Any(r => ReferenceEquals(r, selected))) Selected = null;
         OnPropertyChanged(nameof(Files)); OnPropertyChanged(nameof(FileCount)); OnPropertyChanged(nameof(PreviewMessage));
     }
 

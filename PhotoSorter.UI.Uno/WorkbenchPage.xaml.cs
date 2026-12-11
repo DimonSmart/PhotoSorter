@@ -73,13 +73,43 @@ public sealed partial class WorkbenchPage : Page
             if (!string.IsNullOrEmpty(virtualizationMarker))
             {
                 await vm.AnalyzeAsync();
+                await Task.Delay(2500);
+                var gridRealized = Enumerable.Range(0, GridFiles.Items.Count).Count(i => GridFiles.ContainerFromIndex(i) != null);
+                if (GridFiles.Items.Count != 500 || gridRealized < 1 || gridRealized >= 100)
+                    throw new InvalidOperationException($"Grid virtualization failed: {GridFiles.Items.Count} / {gridRealized}");
+                var first = vm.Files[0];
+                GridFiles.SelectedItem = first;
+                if (!ReferenceEquals(vm.Selected, first) || DateCards.Children.Count < 2)
+                    throw new InvalidOperationException("Grid selection did not update date details.");
                 vm.View = PreviewView.Table;
-                await Task.Delay(3000);
+                await Task.Delay(2500);
+                if (!ReferenceEquals(FileList.SelectedItem, first) || !ReferenceEquals(vm.Selected, first))
+                    throw new InvalidOperationException("Table view did not preserve selection.");
+                using (var thumbnailTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+                {
+                    if (await PreviewImages.LoadAsync(first, 256, thumbnailTimeout.Token) is not { PixelWidth: > 0, PixelHeight: > 0 })
+                        throw new InvalidOperationException("Real photo thumbnail decoding failed.");
+                }
+                ViewerOverlay.Visibility = Visibility.Visible;
+                UpdateViewer();
+                for (int attempt = 0; attempt < 100 && ViewerImage.Source is null; attempt++) await Task.Delay(100);
+                if (ViewerImage.Source is not BitmapImage { PixelWidth: > 0 })
+                    throw new InvalidOperationException("Full-size image loading failed.");
+                ActualSizeClicked(this, new RoutedEventArgs());
+                if (ZoomLabel.Text != "100%" && ZoomLabel.Text != "100 %")
+                    throw new InvalidOperationException("Actual-size zoom failed.");
+                Navigate(1);
+                if (!ReferenceEquals(vm.Selected, vm.Files[1])) throw new InvalidOperationException("Next photo failed.");
+                CloseViewer();
+                vm.Selected = first;
+                vm.Search = first.Name;
+                if (!vm.Files.Contains(first)) throw new InvalidOperationException("Search removed matching selection.");
+                vm.Search = "";
                 var realized = Enumerable.Range(0, FileList.Items.Count).Count(i => FileList.ContainerFromIndex(i) != null);
                 if (FileList.Items.Count > 0) FileList.ScrollIntoView(FileList.Items[^1]);
                 await Task.Delay(1000);
                 var lastRealized = FileList.Items.Count > 0 && FileList.ContainerFromIndex(FileList.Items.Count - 1) != null;
-                File.WriteAllText(virtualizationMarker, $"{FileList.Items.Count} {realized} {vm.State} {lastRealized}");
+                File.WriteAllText(virtualizationMarker, $"{FileList.Items.Count} {realized} {vm.State} {lastRealized} {gridRealized}");
             }
             var pickerMarker = Environment.GetEnvironmentVariable("PHOTOSORTER_SMOKE_PICKER_MARKER");
             if (!string.IsNullOrEmpty(pickerMarker))
@@ -203,7 +233,7 @@ public sealed partial class WorkbenchPage : Page
         }
         finally { syncingFiles = false; }
         UpdateNotice();
-        UpdateViewerButtons();
+        if (ViewerOverlay.Visibility == Visibility.Visible) UpdateViewerButtons();
     }
     private void SyncSelection()
     {
@@ -237,7 +267,8 @@ public sealed partial class WorkbenchPage : Page
             var title = Wrapped($"{date.Source} / {date.TagName}");
             title.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
             content.Children.Add(title);
-            var status = Wrapped(selected ? "SELECTED" : date.SelectionStatus.ToString());
+            var status = Wrapped(selected ? "SELECTED" : date.SemanticKind == MediaDateKind.FileCreation &&
+                date.ReasonCode == DateSelectionReason.HigherPriorityCandidateExists ? "Excluded · fallback not needed" : date.SelectionStatus.ToString());
             status.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
             content.Children.Add(status);
             content.Children.Add(Wrapped($"{date.Date?.ToString("yyyy-MM-dd") ?? "Invalid date"} {date.Time?.ToString("HH:mm:ss.fffffff") ?? "Time unspecified"}"));
@@ -248,7 +279,7 @@ public sealed partial class WorkbenchPage : Page
             DateCards.Children.Add(new Border
             {
                 BorderThickness = new Thickness(selected ? 2 : 1), CornerRadius = new CornerRadius(4),
-                BorderBrush = (Brush)Application.Current.Resources[selected ? "SystemControlHighlightAccentBrush" : "SystemControlForegroundBaseLowBrush"],
+                BorderBrush = new SolidColorBrush(selected ? Microsoft.UI.Colors.DodgerBlue : Microsoft.UI.Colors.Gray),
                 Padding = new Thickness(7), Child = content
             });
         }
@@ -298,6 +329,7 @@ public sealed partial class WorkbenchPage : Page
     }
     private FileRow? Neighbor(int direction)
     {
+        if (vm.Selected is null) return null;
         var photos = vm.Files.Where(r => r.IsPhoto).ToArray();
         int index = Array.IndexOf(photos, vm.Selected);
         int target = index + direction;
