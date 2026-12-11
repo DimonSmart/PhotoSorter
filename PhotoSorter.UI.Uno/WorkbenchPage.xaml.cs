@@ -152,7 +152,8 @@ public sealed partial class WorkbenchPage : Page
     {
         if (!initialized) return;
         ConfigurationPanel.Width = Math.Max(620, e.NewSize.Width - 24);
-        Workspace.Width = Math.Max(760, e.NewSize.Width - 24);
+        Workspace.Width = Math.Max(650, e.NewSize.Width - 24);
+        WorkspaceScroll.HorizontalScrollBarVisibility = e.NewSize.Width - 24 < 650 ? ScrollBarVisibility.Visible : ScrollBarVisibility.Auto;
     }
 
     private void WorkspaceSizeChanged(object sender, SizeChangedEventArgs e)
