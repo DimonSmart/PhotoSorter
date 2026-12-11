@@ -85,30 +85,46 @@
                     </Grid>
                     <TextBlock Grid.Row="2" Text="{Binding FileCount}" FontSize="12"/>
                     <Grid Grid.Row="3">
-                        <GridView x:Name="GridFiles" SelectionMode="Single" SelectionChanged="FileSelected" DoubleTapped="OpenPhoto">
-                            <GridView.ItemsPanel>
-                                <ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal" ItemWidth="154" ItemHeight="172"/></ItemsPanelTemplate>
-                            </GridView.ItemsPanel>
-                            <GridView.ItemTemplate>
+                        <ListView x:Name="GridFiles" SelectionMode="None" SizeChanged="GridFilesSizeChanged">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                    <Setter Property="Padding" Value="0"/>
+                                    <Setter Property="MinHeight" Value="0"/>
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Padding="6" CornerRadius="4" BorderThickness="1" BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}" Width="148" Height="166">
-                                        <Grid RowSpacing="3">
-                                            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                            <Border Background="{ThemeResource SystemControlBackgroundBaseLowBrush}">
-                                                <local:PreviewThumbnail Row="{Binding}" PixelLimit="256"/>
-                                            </Border>
-                                            <TextBlock Grid.Row="1" Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" FontSize="12"/>
-                                            <TextBlock Grid.Row="2" Text="{Binding Date}" FontSize="12"/>
-                                            <Grid Grid.Row="3" ColumnSpacing="4">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                                <TextBlock Text="{Binding Action}" FontSize="11"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding Attention}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" FontSize="11" HorizontalAlignment="Right"/>
-                                            </Grid>
-                                        </Grid>
-                                    </Border>
+                                    <ItemsControl ItemsSource="{Binding}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Width="148" Height="166" Margin="3" Padding="0"
+                                                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                                        BorderThickness="{Binding BorderThickness}" BorderBrush="{Binding BorderBrush}"
+                                                        Click="GridCardSelected" DoubleTapped="GridCardDoubleTapped">
+                                                    <Grid RowSpacing="3" Padding="6">
+                                                        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                                        <Border Background="{ThemeResource SystemControlBackgroundBaseLowBrush}">
+                                                            <local:PreviewThumbnail Row="{Binding Row}" PixelLimit="256"/>
+                                                        </Border>
+                                                        <TextBlock Grid.Row="1" Text="{Binding Row.Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" FontSize="12"/>
+                                                        <TextBlock Grid.Row="2" Text="{Binding Row.Date}" FontSize="12"/>
+                                                        <Grid Grid.Row="3" ColumnSpacing="4">
+                                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                                            <TextBlock Text="{Binding Row.Action}" FontSize="11"/>
+                                                            <TextBlock Grid.Column="1" Text="{Binding Row.Attention}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" FontSize="11" HorizontalAlignment="Right"/>
+                                                        </Grid>
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                 </DataTemplate>
-                            </GridView.ItemTemplate>
-                        </GridView>
+                            </ListView.ItemTemplate>
+                        </ListView>
                         <ScrollViewer x:Name="TableScroll" Visibility="Collapsed" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" HorizontalContentAlignment="Left" VerticalContentAlignment="Stretch">
                             <Grid Width="1100">
                                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>

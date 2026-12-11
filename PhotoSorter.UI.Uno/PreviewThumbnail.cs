@@ -35,7 +35,7 @@ internal static class PreviewImages
         var info = new FileInfo(request.Path);
         if (!info.Exists || info.Length != request.Snapshot.Length ||
             info.LastWriteTimeUtc != request.Snapshot.LastWriteUtc ||
-            info.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
+            info.Attributes.HasFlag(System.IO.FileAttributes.ReparsePoint)) return null;
         using var source = request.Photo ? DecodePhoto(request) : DecodeVideo(request.Path);
         if (source is null) return null;
         if (request.MaxPixels <= 0 || Math.Max(source.Width, source.Height) <= request.MaxPixels)
@@ -48,7 +48,7 @@ internal static class PreviewImages
         using (var canvas = new SKCanvas(resized))
         {
             canvas.Clear(SKColors.Transparent);
-            canvas.DrawBitmap(source, new SKRect(0, 0, resized.Width, resized.Height));
+            canvas.DrawBitmap(source, new SKRect(0, 0, resized.Width, resized.Height), new SKSamplingOptions(SKFilterMode.Linear));
         }
         using var result = resized.Encode(SKEncodedImageFormat.Png, 100);
         return result?.ToArray();

@@ -292,5 +292,13 @@ public sealed class WorkbenchTests : IDisposable
         Assert.Equal(ImportAction.Move, vm.Selected!.Item.Action);
     }
 
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(300, 1)]
+    [InlineData(350, 2)]
+    [InlineData(800, 5)]
+    public void GridColumnsAdaptToAvailableWidth(double width, int expected) =>
+        Assert.Equal(expected, PreviewGridLayout.Columns(width));
+
     public void Dispose() => Directory.Delete(root, true);
 }

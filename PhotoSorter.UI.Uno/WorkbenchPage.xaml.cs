@@ -18,6 +18,8 @@ public sealed partial class WorkbenchPage : Page
     private readonly IFolderSelection picker;
     private bool initialized;
     private bool syncingFiles;
+    private GridCard[][] gridRows = [];
+    private int gridColumns = 1;
     private CancellationTokenSource? viewerLoad;
     private bool fitImage = true;
     private double zoom = 1;
@@ -74,12 +76,13 @@ public sealed partial class WorkbenchPage : Page
             {
                 await vm.AnalyzeAsync();
                 await Task.Delay(2500);
-                var gridRealized = Enumerable.Range(0, GridFiles.Items.Count).Count(i => GridFiles.ContainerFromIndex(i) != null);
-                if (GridFiles.Items.Count != 500 || gridRealized < 1 || gridRealized >= 100)
-                    throw new InvalidOperationException($"Grid virtualization failed: {GridFiles.Items.Count} / {gridRealized}");
+                var gridRealized = Enumerable.Range(0, GridFiles.Items.Count)
+                    .Where(i => GridFiles.ContainerFromIndex(i) != null).Sum(i => ((GridCard[])GridFiles.Items[i]).Length);
+                if (gridRows.Sum(r => r.Length) != 500 || gridRealized < 1 || gridRealized >= 100)
+                    throw new InvalidOperationException($"Grid virtualization failed: {gridRows.Sum(r => r.Length)} / {gridRealized}");
                 var first = vm.Files[0];
-                GridFiles.SelectedItem = first;
-                if (!ReferenceEquals(vm.Selected, first) || DateCards.Children.Count < 2)
+                vm.Selected = first;
+                if (!gridRows[0][0].IsSelected || DateCards.Children.Count < 2)
                     throw new InvalidOperationException("Grid selection did not update date details.");
                 vm.View = PreviewView.Table;
                 await Task.Delay(2500);
@@ -95,7 +98,7 @@ public sealed partial class WorkbenchPage : Page
                 for (int attempt = 0; attempt < 100 && ViewerImage.Source is null; attempt++) await Task.Delay(100);
                 if (ViewerImage.Source is not BitmapImage { PixelWidth: > 0 })
                     throw new InvalidOperationException("Full-size image loading failed.");
-                ActualSizeClicked(this, new RoutedEventArgs());
+                fitImage = false; zoom = 1; ApplyZoom();
                 if (ZoomLabel.Text != "100%" && ZoomLabel.Text != "100 %")
                     throw new InvalidOperationException("Actual-size zoom failed.");
                 Navigate(1);
@@ -223,11 +226,11 @@ public sealed partial class WorkbenchPage : Page
             if (grid)
             {
                 FileList.ItemsSource = null;
-                GridFiles.ItemsSource = vm.Files; GridFiles.SelectedItem = vm.Selected;
+                RebuildGridRows();
             }
             else
             {
-                GridFiles.ItemsSource = null;
+                GridFiles.ItemsSource = null; gridRows = [];
                 FileList.ItemsSource = vm.Files; FileList.SelectedItem = vm.Selected;
             }
         }
@@ -239,14 +242,43 @@ public sealed partial class WorkbenchPage : Page
     {
         if (syncingFiles) return;
         syncingFiles = true;
-        try { if (vm.View == PreviewView.Grid) GridFiles.SelectedItem = vm.Selected; else FileList.SelectedItem = vm.Selected; }
+        try
+        {
+            if (vm.View == PreviewView.Grid)
+                foreach (var card in gridRows.SelectMany(r => r))
+                    card.IsSelected = ReferenceEquals(card.Row, vm.Selected);
+            else FileList.SelectedItem = vm.Selected;
+        }
         finally { syncingFiles = false; }
     }
     private void FileSelected(object sender, SelectionChangedEventArgs e)
     {
         if (!initialized || syncingFiles || sender is not ListViewBase list) return;
-        if ((vm.View == PreviewView.Grid && list == GridFiles) || (vm.View == PreviewView.Table && list == FileList))
+        if (vm.View == PreviewView.Table && list == FileList)
             vm.Selected = list.SelectedItem as FileRow;
+    }
+    private void RebuildGridRows()
+    {
+        gridColumns = PreviewGridLayout.Columns(GridFiles.ActualWidth);
+        gridRows = vm.Files.Select(r => new GridCard(r) { IsSelected = ReferenceEquals(r, vm.Selected) })
+            .Chunk(gridColumns).ToArray();
+        GridFiles.ItemsSource = gridRows;
+    }
+    private void GridFilesSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (initialized && vm.View == PreviewView.Grid && PreviewGridLayout.Columns(e.NewSize.Width) != gridColumns)
+            RebuildGridRows();
+    }
+    private void GridCardSelected(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: GridCard card }) vm.Selected = card.Row;
+    }
+    private void GridCardDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: GridCard card }) return;
+        vm.Selected = card.Row;
+        ShowViewerForSelection();
+        e.Handled = true;
     }
     private void UpdateNotice() => PreviewNotice.Visibility = string.IsNullOrEmpty(vm.PreviewMessage) ? Visibility.Collapsed : Visibility.Visible;
 
@@ -299,11 +331,15 @@ public sealed partial class WorkbenchPage : Page
             if (element is FrameworkElement { DataContext: FileRow row }) vm.Selected = row;
             else return;
         }
+        ShowViewerForSelection();
+        e.Handled = true;
+    }
+    private void ShowViewerForSelection()
+    {
         if (vm.Selected is not { IsPhoto: true }) return;
         ViewerOverlay.Visibility = Visibility.Visible;
         CloseViewerButton.Focus(FocusState.Programmatic);
         UpdateViewer();
-        e.Handled = true;
     }
     private async void UpdateViewer()
     {
@@ -345,7 +381,11 @@ public sealed partial class WorkbenchPage : Page
         if (Neighbor(direction) is { } row)
         {
             vm.Selected = row;
-            if (vm.View == PreviewView.Grid) GridFiles.ScrollIntoView(row);
+            if (vm.View == PreviewView.Grid)
+            {
+                var group = gridRows.FirstOrDefault(g => g.Any(c => ReferenceEquals(c.Row, row)));
+                if (group is not null) GridFiles.ScrollIntoView(group);
+            }
             else FileList.ScrollIntoView(row);
         }
     }
