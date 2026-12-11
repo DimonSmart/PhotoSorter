@@ -19,7 +19,7 @@ public static class EmbeddedPhotoPreview
         if (U16(header[2..]) != 42) return null;
         var queue = new Queue<uint>();
         var seen = new HashSet<uint>();
-        queue.Enqueue(U32(header[4..]));
+        if (queue.Count < 64) queue.Enqueue(U32(header[4..]));
         Span<byte> entry = stackalloc byte[12];
         Span<byte> offsetBytes = stackalloc byte[4];
         while (queue.Count > 0 && seen.Count < 32)
@@ -39,7 +39,7 @@ public static class EmbeddedPhotoPreview
                 var n = U32(entry[4..]);
                 if (tag == 330 && type == 4 && n is > 0 and <= 32)
                 {
-                    if (n == 1) queue.Enqueue(U32(entry[8..]));
+                    if (n == 1) if (queue.Count < 64) queue.Enqueue(U32(entry[8..]));
                     else
                     {
                         var at = U32(entry[8..]);
@@ -47,7 +47,7 @@ public static class EmbeddedPhotoPreview
                         if ((long)at + n * 4L <= stream.Length)
                         {
                             stream.Position = at;
-                            for (int j = 0; j < n; j++) { stream.ReadExactly(offsetBytes); queue.Enqueue(U32(offsetBytes)); }
+                            for (int j = 0; j < n; j++) { stream.ReadExactly(offsetBytes); if (queue.Count < 64) queue.Enqueue(U32(offsetBytes)); }
                         }
                         stream.Position = resume;
                     }
@@ -64,7 +64,7 @@ public static class EmbeddedPhotoPreview
                 }
             }
             stream.ReadExactly(offsetBytes);
-            queue.Enqueue(U32(offsetBytes));
+            if (queue.Count < 64) queue.Enqueue(U32(offsetBytes));
             if (jpegLength == 0 && compression is 6 or 7) { jpegOffset = stripOffset; jpegLength = stripLength; }
             if (jpegOffset == 0 || jpegLength < 4 || jpegLength > MaxBytes || (long)jpegOffset + jpegLength > stream.Length) continue;
             stream.Position = jpegOffset;

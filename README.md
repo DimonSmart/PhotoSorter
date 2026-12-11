@@ -26,7 +26,7 @@ Packages are designed to include .NET and FFmpeg; the Linux GUI needs a graphica
 
 The Preview Workbench supports grid and table views, search, filters, sorting, date evidence and image viewing. If a thumbnail decoder is unavailable or a file is malformed, a placeholder is shown. Date extraction and import can still work independently.
 
-[Actual desktop screenshot from the Stage 6 Linux CI run](https://github.com/DimonSmart/PhotoSorter/actions/runs/48853744118/artifacts/16557949114) (download the test-results artifact and open uno-window.png; CI artifacts expire). The [approved design reference](assets/photosorter-dates-reference.png) is not a screenshot of the current application.
+[Actual desktop screenshot from the Stage 6 Linux CI run](https://github.com/DimonSmart/PhotoSorter/actions/runs/48853744118/artifacts/16557949114) (download the test-results artifact and open uno-window.png; CI artifacts expire). Verified releases also include a current Linux desktop screenshot as the asset `uno-window-linux.png`. The [approved design reference](assets/photosorter-dates-reference.png) is not a screenshot of the current application.
 
 ## Media and dates
 
@@ -46,7 +46,7 @@ Run the extracted CLI executable (on Windows, `PhotoSorter.CLI.exe`; on macOS/Li
 ./PhotoSorter.CLI --PhotoSorter:Action=TestOnly --PhotoSorter:SourceDirectory="/path/to/source" --PhotoSorter:DestinationDirectory="/path/to/destination" --PhotoSorter:NamePattern="%YYYY%/%MM%" --PhotoSorter:UseFileCreationDateIfNoExif=false
 ```
 
-To execute, select `Sort` and explicitly set `--PhotoSorter:UseCopyInsteadOfMove=true` (copy) or `false` (move). `--PhotoSorter:DateDiagnostics=true` includes date evidence. Both slash styles work in folder patterns. Relative source/destination paths resolve against the working directory. App settings and bundled native libraries resolve against the application directory.
+To execute, select `Sort` and explicitly set `--PhotoSorter:UseCopyInsteadOfMove=true` (copy) or `false` (move). `--PhotoSorter:DateDiagnostics=true` includes date evidence. Both slash styles work in folder patterns. Relative source/destination paths resolve against the working directory. CLI configuration and bundled native tools resolve against the application directory. Desktop preferences are stored in the user's local application-data directory under PhotoSorter/workbench.json.
 
 ## Development
 

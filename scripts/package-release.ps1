@@ -57,12 +57,13 @@ try {
             }
         }
     }
+    & "$PSScriptRoot/collect-package-notices.ps1" -ReportDirectory $report
     Copy-Item $native "$report/ffmpeg-source.txt"
     foreach ($target in @($desktop,$cli)) {
         Copy-Item 'THIRD-PARTY-NOTICES.md' $target
         Copy-Item 'README.md' $target
         if (Test-Path 'LICENSE') { Copy-Item 'LICENSE' $target }
-        Copy-Item "$report/*" $target
+        Copy-Item "$report/*" $target -Recurse
         if (!$IsWindows) {
             Get-ChildItem $target -Recurse -File | Where-Object { $_.Name -in @('ffmpeg','ffprobe') } | ForEach-Object {
                 Checked chmod @('+x', $_.FullName)
@@ -86,6 +87,9 @@ try {
         Checked xvfb-run @('-a','dbus-run-session','--','pwsh','-File',"$PSScriptRoot/uno-smoke.ps1",'-Executable',$guiExecutable,'-CheckVirtualization')
     } else {
         & "$PSScriptRoot/uno-smoke.ps1" -Executable $guiExecutable -CheckVirtualization
+    }
+    if ($IsLinux) {
+        Copy-Item (Join-Path $root 'TestResults/uno-window.png') (Join-Path $dist 'uno-window-linux.png')
     }
     Write-Host "Both $Rid distribution archives passed smoke tests."
 } finally {
