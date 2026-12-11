@@ -411,9 +411,9 @@ public sealed partial class WorkbenchViewModel : ObservableObject
             PreviewSort.Size => Order(r => r.Item.Size),
             _ => Order(r => r.Name, StringComparer.OrdinalIgnoreCase)
         };
-        var result = ordered.ThenBy(r => r.Item.Id).ToArray();
+        var updated = ordered.ThenBy(r => r.Item.Id).ToArray();
         token.ThrowIfCancellationRequested();
-        return result;
+        return updated;
     }
 
     private static bool MatchesFilter(FileRow row, PreviewFilter filter) => filter switch

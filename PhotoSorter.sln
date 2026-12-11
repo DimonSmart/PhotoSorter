@@ -3,24 +3,9 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.3.32929.385
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PhotoSorter", "PhotoSorter\PhotoSorter.csproj", "{564EEBFD-C204-46A3-B6C5-2B78B9DB6859}"
-EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PhotoSorterEngine", "PhotoSorterEngine\PhotoSorterEngine.csproj", "{A3A33EAC-292B-4E66-B6D4-A139A4998A67}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PhotoSorterEngineTests", "PhotoSorterEngineTests\PhotoSorterEngineTests.csproj", "{CA44E759-9737-4B01-9006-267316EE9E3A}"
-EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PhotoSorter.UI.Client", "PhotoSorter.UI\Client\PhotoSorter.UI.Client.csproj", "{FFFDA40D-563E-48C6-9451-3462A6640D9D}"
-EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PhotoSorter.UI.Server", "PhotoSorter.UI\Server\PhotoSorter.UI.Server.csproj", "{6FCBAEE3-7129-4156-B79E-94E611833FA7}"
-EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PhotoSorter.UI.Shared", "PhotoSorter.UI\Shared\PhotoSorter.UI.Shared.csproj", "{006A2C7F-C6E0-4EFB-84EF-D54E549D4C6E}"
-EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution Items", "{B583E546-06DE-4934-BAD4-7BFD40BFFCF7}"
-	ProjectSection(SolutionItems) = preProject
-		Readmee.txt = Readmee.txt
-	EndProjectSection
-EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PhotoSorter.UI.WinForm", "PhotoSorter.UI.WinForm\PhotoSorter.UI.WinForm.csproj", "{E436BCC0-6DE9-47FF-AA7F-818ECA70F44C}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PhotoSorter.CLI", "PhotoSorter.CLI\PhotoSorter.CLI.csproj", "{0B0E34C9-E9BD-42E7-B579-2C6767EDBA00}"
 EndProject
@@ -48,10 +33,6 @@ Global
 		{3B7A58F1-4B0D-42B7-B2D4-ED1CD6D5E9E9}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{3B7A58F1-4B0D-42B7-B2D4-ED1CD6D5E9E9}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{3B7A58F1-4B0D-42B7-B2D4-ED1CD6D5E9E9}.Release|Any CPU.Build.0 = Release|Any CPU
-		{564EEBFD-C204-46A3-B6C5-2B78B9DB6859}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{564EEBFD-C204-46A3-B6C5-2B78B9DB6859}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{564EEBFD-C204-46A3-B6C5-2B78B9DB6859}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{564EEBFD-C204-46A3-B6C5-2B78B9DB6859}.Release|Any CPU.Build.0 = Release|Any CPU
 		{A3A33EAC-292B-4E66-B6D4-A139A4998A67}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{A3A33EAC-292B-4E66-B6D4-A139A4998A67}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{A3A33EAC-292B-4E66-B6D4-A139A4998A67}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -60,22 +41,6 @@ Global
 		{CA44E759-9737-4B01-9006-267316EE9E3A}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{CA44E759-9737-4B01-9006-267316EE9E3A}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{CA44E759-9737-4B01-9006-267316EE9E3A}.Release|Any CPU.Build.0 = Release|Any CPU
-		{FFFDA40D-563E-48C6-9451-3462A6640D9D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{FFFDA40D-563E-48C6-9451-3462A6640D9D}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{FFFDA40D-563E-48C6-9451-3462A6640D9D}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{FFFDA40D-563E-48C6-9451-3462A6640D9D}.Release|Any CPU.Build.0 = Release|Any CPU
-		{6FCBAEE3-7129-4156-B79E-94E611833FA7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{6FCBAEE3-7129-4156-B79E-94E611833FA7}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{6FCBAEE3-7129-4156-B79E-94E611833FA7}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{6FCBAEE3-7129-4156-B79E-94E611833FA7}.Release|Any CPU.Build.0 = Release|Any CPU
-		{006A2C7F-C6E0-4EFB-84EF-D54E549D4C6E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{006A2C7F-C6E0-4EFB-84EF-D54E549D4C6E}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{006A2C7F-C6E0-4EFB-84EF-D54E549D4C6E}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{006A2C7F-C6E0-4EFB-84EF-D54E549D4C6E}.Release|Any CPU.Build.0 = Release|Any CPU
-		{E436BCC0-6DE9-47FF-AA7F-818ECA70F44C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{E436BCC0-6DE9-47FF-AA7F-818ECA70F44C}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{E436BCC0-6DE9-47FF-AA7F-818ECA70F44C}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{E436BCC0-6DE9-47FF-AA7F-818ECA70F44C}.Release|Any CPU.Build.0 = Release|Any CPU
 		{0B0E34C9-E9BD-42E7-B579-2C6767EDBA00}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{0B0E34C9-E9BD-42E7-B579-2C6767EDBA00}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{0B0E34C9-E9BD-42E7-B579-2C6767EDBA00}.Release|Any CPU.ActiveCfg = Release|Any CPU

@@ -37,29 +37,18 @@ jobs:
       - name: Build pinned FFmpeg (macOS)
         if: runner.os == 'macOS'
         run: bash scripts/build-ffmpeg.sh
-      - name: Restore and build all projects (Windows)
-        if: runner.os == 'Windows'
+      - name: Restore and build all projects
         shell: pwsh
         run: |
           dotnet restore PhotoSorter.sln -p:Configuration=Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet build PhotoSorter.sln -c Release --no-restore
           exit $LASTEXITCODE
-      - name: Restore and build portable projects
-        if: runner.os != 'Windows'
-        shell: pwsh
-        run: |
-          foreach ($project in @('PhotoSorterEngine/PhotoSorterEngine.csproj', 'PhotoSorter.CLI/PhotoSorter.CLI.csproj', 'PhotoSorterEngineTests/PhotoSorterEngineTests.csproj', 'PhotoSorter.UI.Uno/PhotoSorter.UI.Uno.csproj', 'PhotoSorter.UI.Tests/PhotoSorter.UI.Tests.csproj')) {
-            dotnet restore $project -p:Configuration=Release
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            dotnet build $project -c Release --no-restore
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
       - name: Dependency audit and inventory
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force TestResults | Out-Null
-          $projects = if ($IsWindows) { @('PhotoSorter.sln') } else { @('PhotoSorterEngine/PhotoSorterEngine.csproj', 'PhotoSorter.CLI/PhotoSorter.CLI.csproj', 'PhotoSorterEngineTests/PhotoSorterEngineTests.csproj', 'PhotoSorter.UI.Uno/PhotoSorter.UI.Uno.csproj', 'PhotoSorter.UI.Tests/PhotoSorter.UI.Tests.csproj') }
+          $projects = @('PhotoSorter.sln')
           foreach ($project in $projects) {
             $name = [IO.Path]::GetFileNameWithoutExtension($project)
             dotnet list $project package --include-transitive --format json > "TestResults/$name-packages.json"
@@ -108,7 +97,7 @@ jobs:
         run: |
           launchctl print "gui/$(id -u)" 2>/dev/null | Out-Null
           if ($LASTEXITCODE -eq 0) { ./scripts/uno-smoke.ps1 -CheckVirtualization }
-          else { Write-Host "No graphical macOS login session; runtime smoke test not performed." }
+          else { throw "No graphical macOS login session; runtime smoke test cannot be verified." }
       - name: Report planning benchmark
         shell: pwsh
         run: |
