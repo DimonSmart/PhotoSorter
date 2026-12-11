@@ -3,7 +3,7 @@ using Microsoft.Extensions.Hosting;
 using PhotoSorterEngine.Interfaces;
 using PhotoSorterEngine;
 using Microsoft.Extensions.Configuration;
-using DimonSmart.FileByContentComparer;
+
 
 namespace PhotoSorter.CLI
 {
@@ -17,12 +17,12 @@ namespace PhotoSorter.CLI
             {
                 services
                    .AddHostedService<ConsoleHostedService>()
-                   .AddSingleton<IFileEnumerator, FileEnumerator>()
+
                    .AddSingleton<IFileCreationDatetimeExtractor, FileCreationDatetimeExtractor>()
                    .AddSingleton<IRenamer, Renamer>()
-                   .AddSingleton<IFileReorderCalculator, FileReorderCalculator>()
-                   .AddSingleton<IFileReoderer, FileReorderer>()
-                   .AddSingleton<IFileByContentComparer, FileByContentComparer>()
+                   .AddSingleton<ImportPlanner>()
+                   .AddSingleton<ImportExecutor>()
+
                    .AddSingleton<System.IO.Abstractions.IFileSystem, System.IO.Abstractions.FileSystem>()
                    .AddOptions<PhotoSorterSettings>()
                        .Bind(hostContext.Configuration.GetSection("PhotoSorter"));

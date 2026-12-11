@@ -206,11 +206,12 @@ public class MediaDateAnalysisTests
             File.Copy(Path.Combine(AppContext.BaseDirectory, "TestData", "Canon", "Canon_40D.jpg"), good);
             var bad = Path.Combine(root.FullName, "bad.jpg");
             File.WriteAllText(bad, "not a JPEG");
-            var calculator = new FileReorderCalculator(new Renamer(), new FileCreationDatetimeExtractor(new FileSystem()));
-            var plan = calculator.Calculate(new FileEnumerator().EnumerateFiles(root.FullName, MediaTypeExtensions.MediaType.All),
-                new ReorderParameters(Path.Combine(root.FullName, "destination"), "%YYYY%/%MM%", false));
-            Assert.NotNull(Assert.Single(plan.FileReorderRequests).DateAnalysis!.Selected);
-            var error = Assert.Single(plan.Errors);
+            var fs = new FileSystem();
+            var calculator = new ImportPlanner(fs, new FileCreationDatetimeExtractor(fs), new Renamer());
+            var destination = root.CreateSubdirectory("destination");
+            var plan = calculator.Plan(new ImportOptions(root.FullName, destination.FullName, ImportMode.Copy, "%YYYY%/%MM%", false));
+            Assert.NotNull(Assert.Single(plan.Items.Where(i => i.Action == ImportAction.Copy)).DateAnalysis!.Selected);
+            var error = Assert.Single(plan.Items.Where(i => i.Action is ImportAction.Skip or ImportAction.Error));
             Assert.NotNull(error.DateAnalysis);
             Assert.Contains(error.DateAnalysis!.Diagnostics, d => d.Code == MediaDateDiagnosticCode.MetadataReadFailed);
         }
@@ -433,11 +434,12 @@ public class MediaDateAnalysisTests
             var app1 = "http://ns.adobe.com/xap/1.0/\0"u8.ToArray().Concat(Encoding.UTF8.GetBytes(xmp)).ToArray();
             byte[] prefix = [0xff, 0xd8, 0xff, 0xe1, (byte)((app1.Length + 2) >> 8), (byte)(app1.Length + 2)];
             File.WriteAllBytes(path, prefix.Concat(app1).Concat(new byte[] { 0xff, 0xd9 }).ToArray());
-            var calculator = new FileReorderCalculator(new Renamer(), new FileCreationDatetimeExtractor(new FileSystem()));
-            var plan = calculator.Calculate(new FileEnumerator().EnumerateFiles(root.FullName, MediaTypeExtensions.MediaType.All),
-                new ReorderParameters(Path.Combine(root.FullName, "destination"), "%YYYY%/%MM%/%dd%", false));
-            Assert.Empty(plan.Errors);
-            var request = Assert.Single(plan.FileReorderRequests);
+            var fs = new FileSystem();
+            var calculator = new ImportPlanner(fs, new FileCreationDatetimeExtractor(fs), new Renamer());
+            var destination = root.CreateSubdirectory("destination");
+            var plan = calculator.Plan(new ImportOptions(root.FullName, destination.FullName, ImportMode.Copy, "%YYYY%/%MM%/%dd%", false));
+            Assert.DoesNotContain(plan.Items, i => i.Action == ImportAction.Error);
+            var request = Assert.Single(plan.Items);
             Assert.Equal(DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture), request.DateAnalysis!.OrganizationDate);
         }
         finally { root.Delete(true); }

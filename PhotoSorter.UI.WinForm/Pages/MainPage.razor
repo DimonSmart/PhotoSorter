@@ -27,7 +27,7 @@
             OnExecuteClick="ExecuteClick"></RreviewFoldersPage>
         break;
     case PageStateEnum.ShowResult:
-        <ResultPage OnReturnClick="ResultReturnClick"></ResultPage>
+        <ResultPage Result="_result" OnReturnClick="ResultReturnClick"></ResultPage>
         break;
 }
 <MudOverlay Visible="IndicatoVisible" DarkBackground="true" Absolute="true">

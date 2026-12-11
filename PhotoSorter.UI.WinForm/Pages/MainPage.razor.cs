@@ -1,4 +1,5 @@
 ﻿using PhotoSorter.UI.WinForm.Data;
+using PhotoSorterEngine;
 
 namespace PhotoSorter.UI.WinForm.Pages
 {
@@ -9,6 +10,8 @@ namespace PhotoSorter.UI.WinForm.Pages
 
         private FolderTreeItem _source;
         private FolderTreeItem _dest;
+        private ImportPlan? _plan;
+        private ImportResult? _result;
 
         public IEnumerable<object> Source
         {
@@ -33,6 +36,7 @@ namespace PhotoSorter.UI.WinForm.Pages
 
         private void PreviewReturnClick()
         {
+            _plan = null;
             PageState = PageStateEnum.SelectFolders;
         }
 
@@ -41,9 +45,17 @@ namespace PhotoSorter.UI.WinForm.Pages
             PageState = PageStateEnum.SelectFolders;
         }
 
-        private void ExecuteClick()
+        private async Task ExecuteClick()
         {
-            PageState = PageStateEnum.ShowResult;
+            if (_plan is not { } plan) return;
+            _plan = null;
+            IndicatoVisible = true;
+            try
+            {
+                _result = await Task.Run(() => MainPageState.Execute(plan));
+                PageState = PageStateEnum.ShowResult;
+            }
+            finally { IndicatoVisible = false; }
         }
 
         public async Task ShowPreviewClick(FoldersData folderData)
@@ -53,9 +65,9 @@ namespace PhotoSorter.UI.WinForm.Pages
             {
                 await Task.Run(() =>
                 {
-                    var fileReorder = MainPageState.GetSourcePreview(folderData.Source, folderData.Dest);
-                    _source = MainPageState.ParseFolders(folderData.Source, fileReorder.FileReorderRequests, i => i.SourceFileName);
-                    _dest = MainPageState.ParseFolders(folderData.Dest, fileReorder.FileReorderRequests, i => i.DestinationFileName);
+                    _plan = MainPageState.GetSourcePreview(folderData.Source, folderData.Dest);
+                    _source = MainPageState.ParseFolders(folderData.Source, _plan.Items, i => i.Source);
+                    _dest = MainPageState.ParseFolders(folderData.Dest, _plan.Items.Where(i => i.Destination != null), i => i.Destination!);
                     PageState = PageStateEnum.PreviewFolders;
                 });
             }

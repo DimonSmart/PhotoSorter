@@ -52,23 +52,16 @@ namespace PhotoSorter.UI.WinForm.Data
             return sb.ToString();
         }
 
-        public FileReorderCalculationDescription GetSourcePreview(string source, string dest)
+        public ImportPlan GetSourcePreview(string source, string dest)
         {
-            var fileCreationDatetimeExtractor = new FileCreationDatetimeExtractor(new FileSystem());
-            var renamer = new Renamer();
-            var fileSorter = new FileReorderCalculator(renamer, fileCreationDatetimeExtractor);
-            var fileEnumerator = new FileEnumerator();
-            var sourceFiles = fileEnumerator.EnumerateFiles(source, MediaType.All);
-            var result = fileSorter.Calculate(sourceFiles,
-                new ReorderParameters(
-                    dest,
-                    @"%YYYY%\%Comment%%YYYY%-%MM%-%DD%%Comment%",
-                    UseFileCreationDateIfNoExif: false));
-
-            return result;
+            var fs = new FileSystem();
+            return new ImportPlanner(fs, new FileCreationDatetimeExtractor(fs), new Renamer()).Plan(
+                new ImportOptions(source, dest, ImportMode.Copy, @"%YYYY%\%Comment%%YYYY%-%MM%-%DD%%Comment%", false));
         }
 
-        public static FolderTreeItem ParseFolders(string rootPath, IEnumerable<FileReorderRequest> fileMoveRequests, Func<FileReorderRequest, string> selector)
+        public ImportResult Execute(ImportPlan plan) => new ImportExecutor(new FileSystem()).Execute(plan);
+
+        public static FolderTreeItem ParseFolders(string rootPath, IEnumerable<ImportItem> fileMoveRequests, Func<ImportItem, string> selector)
         {
             var folderData = new FolderTreeItem
             {
@@ -86,7 +79,7 @@ namespace PhotoSorter.UI.WinForm.Data
 
         private static readonly char[] PathSeparators = new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
 
-        private static void ParseFile(FolderTreeItem folderTreeItem, string rootPath, FileReorderRequest fileMoveRequest, Func<FileReorderRequest, string> selector)
+        private static void ParseFile(FolderTreeItem folderTreeItem, string rootPath, ImportItem fileMoveRequest, Func<ImportItem, string> selector)
         {
             var fileName = selector(fileMoveRequest);
             var fileNameOnly = Path.GetFileName(fileName);
@@ -117,15 +110,11 @@ namespace PhotoSorter.UI.WinForm.Data
                     }
                 }
             }
-            folderTreeItem.Folders.Add(fileNameOnly, new FileTreeItem { Name = fileNameOnly, FileReorderRequest = fileMoveRequest });
+            folderTreeItem.Folders.TryAdd(fileNameOnly, new FileTreeItem { Name = fileNameOnly, ImportItem = fileMoveRequest });
         }
 
-        internal FolderTreeItem ParseFolders(string sourceValue, ICollection<FileReorderRequest> fileMoveRequests, Func<object, object> value)
-        {
-            throw new NotImplementedException();
-        }
 
-        public static TreeItemData ParseFoldersData(string rootPath, IEnumerable<FileReorderRequest> fileMoveRequests, Func<FileReorderRequest, string> selector)
+        public static TreeItemData ParseFoldersData(string rootPath, IEnumerable<ImportItem> fileMoveRequests, Func<ImportItem, string> selector)
         {
             var treeItemData = new TreeItemData(rootPath, "");
 
@@ -137,7 +126,7 @@ namespace PhotoSorter.UI.WinForm.Data
             return treeItemData;
         }
 
-        private static void ParseFileData(TreeItemData folderTreeItem, string rootPath, FileReorderRequest fileMoveRequest, Func<FileReorderRequest, string> selector)
+        private static void ParseFileData(TreeItemData folderTreeItem, string rootPath, ImportItem fileMoveRequest, Func<ImportItem, string> selector)
         {
             var fileName = selector(fileMoveRequest);
             var fileNameOnly = Path.GetFileName(fileName);

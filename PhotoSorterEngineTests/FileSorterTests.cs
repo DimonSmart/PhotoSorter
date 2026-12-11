@@ -1,4 +1,3 @@
-using DimonSmart.FileByContentComparer;
 using PhotoSorterEngine;
 using System.IO.Abstractions;
 using static PhotoSorterEngine.MediaTypeExtensions;
@@ -22,16 +21,16 @@ public class FileReorderCalculatorTests
             File.Copy(fixture, input);
             var original = File.ReadAllBytes(input);
             var fs = new FileSystem();
-            var calculator = new FileReorderCalculator(new Renamer(), new FileCreationDatetimeExtractor(fs));
-            var plan = calculator.Calculate(new FileEnumerator().EnumerateFiles(source.FullName, MediaType.All),
-                new ReorderParameters(destination.FullName, @"%YYYY%\%MM%", false));
-            Assert.Empty(plan.Errors);
-            var request = Assert.Single(plan.FileReorderRequests);
+            var calculator = new ImportPlanner(fs, new FileCreationDatetimeExtractor(fs), new Renamer());
+            var plan = calculator.Plan(new ImportOptions(source.FullName, destination.FullName,
+                copy ? ImportMode.Copy : ImportMode.Move, @"%YYYY%\%MM%", false));
+            Assert.DoesNotContain(plan.Items, i => i.Action == ImportAction.Error);
+            var request = Assert.Single(plan.Items);
             Assert.Equal(original, File.ReadAllBytes(input));
             Assert.Empty(Directory.GetFiles(destination.FullName, "*", SearchOption.AllDirectories));
-            var mover = new FileReorderer(new FileByContentComparer(), fs);
-            mover.Reorder(new FileReorderParameters { UseCopyInsteadOfMove = copy, ComplimentaryFileExtensionsToDelete = [] }, request);
-            Assert.Equal(original, File.ReadAllBytes(request.DestinationFileName));
+            var result = new ImportExecutor(fs).Execute(plan);
+            Assert.Equal(copy ? ImportStatus.Copied : ImportStatus.Moved, Assert.Single(result.Items).Status);
+            Assert.Equal(original, File.ReadAllBytes(request.Destination!));
             Assert.Equal(copy, File.Exists(input));
         }
         finally
