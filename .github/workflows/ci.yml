@@ -51,7 +51,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          dotnet restore PhotoSorter.sln
+          dotnet restore PhotoSorter.sln -p:Configuration=Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet build PhotoSorter.sln -c Release --no-restore
           exit $LASTEXITCODE
@@ -60,7 +60,7 @@ jobs:
         shell: pwsh
         run: |
           foreach ($project in @('PhotoSorterEngine/PhotoSorterEngine.csproj', 'PhotoSorter.CLI/PhotoSorter.CLI.csproj', 'PhotoSorterEngineTests/PhotoSorterEngineTests.csproj', 'PhotoSorter.UI.Uno/PhotoSorter.UI.Uno.csproj', 'PhotoSorter.UI.Tests/PhotoSorter.UI.Tests.csproj')) {
-            dotnet restore $project
+            dotnet restore $project -p:Configuration=Release
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             dotnet build $project -c Release --no-restore
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
