@@ -88,10 +88,12 @@
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                     <TextBlock Style="{StaticResource SectionHeader}" Text="Details"/>
                     <Pivot Grid.Row="1">
-                        <PivotItem Header="Properties">
+                        <PivotItem>
+                            <PivotItem.Header><TextBlock Text="Properties" FontSize="14"/></PivotItem.Header>
                             <ScrollViewer><TextBlock Text="{Binding Properties}" TextWrapping="Wrap"/></ScrollViewer>
                         </PivotItem>
-                        <PivotItem Header="Dates">
+                        <PivotItem>
+                            <PivotItem.Header><TextBlock Text="Dates" FontSize="14"/></PivotItem.Header>
                             <ScrollViewer><TextBlock Text="{Binding Dates}" TextWrapping="Wrap"/></ScrollViewer>
                         </PivotItem>
                     </Pivot>
