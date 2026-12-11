@@ -9,18 +9,18 @@ namespace PhotoSorterEngine
         {
         }
 
-        public string Rename(string sourceFileName, DateTime dateTime, string destinationFolder, string pattern)
+        public string Rename(string sourceFileName, DateTime dateTime, string destinationFolder, string pattern, CultureInfo? culture = null)
         {
             CultureInfo enUs = new CultureInfo("en-US");
             var substDict = new Dictionary<string, string>()
             {
                 { "%YYYY%", dateTime.ToString("yyyy", CultureInfo.InvariantCulture)},
                 { "%MM%", dateTime.ToString("MM", CultureInfo.InvariantCulture) },
-                { "%MMM%", dateTime.ToString("MMM") },
+                { "%MMM%", dateTime.ToString("MMM", culture ?? CultureInfo.CurrentCulture) },
                 { "%MMM_ENG%", dateTime.ToString("MMM", enUs) },
                 { "%MMMM_ENG%", dateTime.ToString("MMMM", enUs) },
                 { "%MMMM_ENG_LOWER%", dateTime.ToString("MMMM", enUs).ToLowerInvariant() },
-                { "%MMMM%", dateTime.ToString("MMMM") },
+                { "%MMMM%", dateTime.ToString("MMMM", culture ?? CultureInfo.CurrentCulture) },
                 { "%d%", dateTime.ToString("%d", CultureInfo.InvariantCulture) },
                 { "%dd%", dateTime.ToString("dd", CultureInfo.InvariantCulture) },
             };

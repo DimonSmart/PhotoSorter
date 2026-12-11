@@ -7,6 +7,9 @@ namespace PhotoSorter.UI.WinForm.Pages
     {
         [Parameter]
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
+        public PhotoSorterEngine.ImportResult? Result { get; set; }
+        [Parameter]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Visible)]
         public EventCallback OnReturnClick { get; set; }
 
         private async Task OnPageReturnClick()

@@ -4,6 +4,6 @@ namespace PhotoSorter.UI.WinForm.Data
 {
     public class FileTreeItem : TreeItemBase
     {
-        public required FileReorderRequest FileReorderRequest { get; set; }
+        public required ImportItem ImportItem { get; set; }
     }
 }
