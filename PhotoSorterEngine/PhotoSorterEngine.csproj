@@ -8,15 +8,14 @@
 
   <ItemGroup>
 
-    <PackageReference Include="FFMediaToolkit" />
     <PackageReference Include="Functional.Maybe" />
     <PackageReference Include="MetadataExtractor" />
     <PackageReference Include="ResultMonad" />
     <PackageReference Include="System.IO.Abstractions" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
-    <None Update="FFmpeg/win-x64/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  <ItemGroup>
+    <None Update="FFmpeg/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

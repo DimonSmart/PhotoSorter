@@ -13,12 +13,14 @@ internal sealed record ImageRequest(string Path, FileSnapshot Snapshot, bool Pho
 
 internal static class PreviewImages
 {
-    private static readonly ThumbnailCache<ImageRequest, byte[]> cache = new(Decode, 192, 3);
+    private static readonly ThumbnailCache<ImageRequest, byte[]> cache = new(Decode, 192, 3, 64L * 1024 * 1024, data => data.LongLength);
+    private const int ViewerLimit = 4096;
+    private const long MaximumDecodedPixels = 20_000_000;
 
     public static async Task<BitmapImage?> LoadAsync(FileRow row, int limit, CancellationToken token)
     {
         if (row.Item.SourceSnapshot is not { } snapshot || row.Item.Reason == ImportReason.InvalidPath) return null;
-        var data = await cache.LoadAsync(new(row.ImagePath, snapshot, row.IsPhoto, limit), token, limit > 0);
+        var data = await cache.LoadAsync(new(row.ImagePath, snapshot, row.IsPhoto, limit > 0 ? Math.Min(limit, ViewerLimit) : ViewerLimit), token, limit > 0);
         token.ThrowIfCancellationRequested();
         if (data is null) return null;
         using var memory = new MemoryStream(data, writable: false);
@@ -36,7 +38,7 @@ internal static class PreviewImages
         if (!info.Exists || info.Length != request.Snapshot.Length ||
             info.LastWriteTimeUtc != request.Snapshot.LastWriteUtc ||
             info.Attributes.HasFlag(System.IO.FileAttributes.ReparsePoint)) return null;
-        using var source = request.Photo ? DecodePhoto(request) : DecodeVideo(request.Path);
+        using var source = request.Photo ? DecodePhoto(request) : DecodeVideo(request.Path, request.MaxPixels);
         if (source is null) return null;
         if (request.MaxPixels <= 0 || Math.Max(source.Width, source.Height) <= request.MaxPixels)
         {
@@ -58,13 +60,36 @@ internal static class PreviewImages
     {
         using var stream = File.OpenRead(request.Path);
         using var codec = SKCodec.Create(stream);
-        if (codec is null) return null;
-        var info = codec.Info;
-        if (request.MaxPixels > 0 && Math.Max(info.Width, info.Height) > request.MaxPixels)
+        if (codec is not null)
         {
-            var size = codec.GetScaledDimensions((float)request.MaxPixels / Math.Max(info.Width, info.Height));
+            var decoded = DecodeCodec(codec, request.MaxPixels);
+            if (decoded is not null) return decoded;
+        }
+        if (Path.GetExtension(request.Path).Equals(".dng", StringComparison.OrdinalIgnoreCase))
+        {
+            using var raw = File.OpenRead(request.Path);
+            var jpeg = EmbeddedPhotoPreview.ReadTiffJpeg(raw);
+            if (jpeg is not null)
+            {
+                using var preview = new MemoryStream(jpeg, writable: false);
+                using var previewCodec = SKCodec.Create(preview);
+                if (previewCodec is not null) return DecodeCodec(previewCodec, request.MaxPixels);
+            }
+        }
+        if (Path.GetExtension(request.Path).Equals(".heic", StringComparison.OrdinalIgnoreCase))
+            return DecodeVideo(request.Path, request.MaxPixels);
+        return null;
+    }
+
+    private static SKBitmap? DecodeCodec(SKCodec codec, int maxPixels)
+    {
+        var info = codec.Info;
+        if (maxPixels > 0 && Math.Max(info.Width, info.Height) > maxPixels)
+        {
+            var size = codec.GetScaledDimensions((float)maxPixels / Math.Max(info.Width, info.Height));
             info = new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         }
+        if (info.Width <= 0 || info.Height <= 0 || (long)info.Width * info.Height > MaximumDecodedPixels) return null;
         var decoded = SKBitmap.Decode(codec, info);
         if (decoded is null || codec.EncodedOrigin == SKEncodedOrigin.TopLeft) return decoded;
         using (decoded)
@@ -90,9 +115,9 @@ internal static class PreviewImages
         }
     }
 
-    private static SKBitmap? DecodeVideo(string path)
+    private static SKBitmap? DecodeVideo(string path, int maxPixels)
     {
-        var frame = VideoPreview.ReadFirstFrame(path);
+        var frame = VideoPreview.ReadFirstFrame(path, maxPixels);
         if (frame.Width <= 0 || frame.Height <= 0 || frame.Rgba.LongLength != (long)frame.Width * frame.Height * 4) return null;
         var bitmap = new SKBitmap(frame.Width, frame.Height, SKColorType.Rgba8888, SKAlphaType.Opaque);
         Marshal.Copy(frame.Rgba, 0, bitmap.GetPixels(), frame.Rgba.Length);

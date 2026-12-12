@@ -63,28 +63,34 @@ public sealed partial class WorkbenchViewModel
             // Do not cancel the Task itself: the executor must return the actual partial result.
             var result = await Task.Run(() => execute(executingPlan, reporter, cts.Token));
             if (result.PlanId != executingPlan.Id) throw new InvalidOperationException("Result does not belong to the executed plan.");
-            ShowResults(executingPlan, result);
+            await ShowResultsAsync(executingPlan, result);
         }
         catch (OperationCanceledException) { State = WorkbenchState.Cancelled; Message = "Operation cancelled before execution completed."; }
         catch (Exception ex) { State = WorkbenchState.Failed; Message = ex.ToString(); }
         finally { FinishOperation(); }
     }
 
-    private void ShowResults(ImportPlan executed, ImportResult result)
+    private async Task ShowResultsAsync(ImportPlan executed, ImportResult result)
     {
-        var items = executed.Items.ToDictionary(i => i.Id);
-        rows = result.Items.Select(r => new FileRow(items[r.Id], r)).ToArray();
+        var (projected, warningCount) = await Task.Run(() =>
+        {
+            var items = executed.Items.ToDictionary(i => i.Id);
+            var projected = result.Items.Select(r => new FileRow(items[r.Id], r)).ToArray();
+            return (projected, projected.Count(r => r.HasWarning));
+        });
+        rows = projected;
         LastResult = result;
         var root = new FolderNode("All results", null, rows.Length);
         foreach (var status in Enum.GetValues<ImportStatus>())
             root.Children.Add(new FolderNode(ResultStatusText.Describe(status), null, result.Statistics.GetValueOrDefault(status)) { ResultStatus = status });
-        root.Children.Add(new FolderNode("Warnings", null, rows.Count(r => r.HasWarning)) { ResultWarnings = true });
+        root.Children.Add(new FolderNode("Warnings", null, warningCount) { ResultWarnings = true });
         folders = [root];
         State = WorkbenchState.Results;
         Message = result.Cancelled ? "Import cancelled; completed operations retained." :
             result.Statistics.ContainsKey(ImportStatus.RequiresReplanning) ? "Some operations require a new Analyze." : "Import finished.";
         OnPropertyChanged(nameof(Folders));
         Folder = root;
+        await WaitForFileRefreshAsync();
     }
 
     public void NextImport()

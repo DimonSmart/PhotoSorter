@@ -553,10 +553,12 @@ public sealed class ImportPlanTests(ITestOutputHelper output) : IDisposable
         Assert.Single(Directory.GetFiles(Destination, "*", SearchOption.AllDirectories));
     }
 
-    [Fact]
-    public void SyntheticTenThousandFilesBenchmark()
+    [Theory]
+    [InlineData(1_000)]
+    [InlineData(10_000)]
+    [InlineData(100_000)]
+    public void SyntheticCollectionBenchmark(int count)
     {
-        const int count = 10_000;
         var source = Source;
         // A minimal JPEG with an XMP capture date, independent of external binaries and fixtures.
         var xmp = "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description rdf:about='' xmlns:photoshop='http://ns.adobe.com/photoshop/1.0/' photoshop:DateCreated='2024-03-10'/></rdf:RDF></x:xmpmeta>";
@@ -565,6 +567,7 @@ public sealed class ImportPlanTests(ITestOutputHelper output) : IDisposable
         var bytes = prefix.Concat(app1).Concat(new byte[] { 0xff, 0xd9 }).ToArray();
         for (int i = 0; i < count; i++) File.WriteAllBytes(Path.Combine(source, $"photo-{i:D5}.jpg"), bytes);
         var options = Options(ImportMode.Copy);
+        var beforeMemory = GC.GetTotalMemory(true);
         var sw = Stopwatch.StartNew();
         var fake = Plan(options);
         sw.Stop();
@@ -573,10 +576,30 @@ public sealed class ImportPlanTests(ITestOutputHelper output) : IDisposable
         sw.Restart();
         var real = new ImportPlanner(fs, measured, new Renamer()).Plan(options);
         sw.Stop();
-        output.WriteLine($"BENCHMARK files={count} fake_ms={withoutMetadata:F1} real_ms={sw.Elapsed.TotalMilliseconds:F1} metadata_ms={measured.Elapsed.TotalMilliseconds:F1}");
+        output.WriteLine($"BENCHMARK files={count} fake_ms={withoutMetadata:F1} real_ms={sw.Elapsed.TotalMilliseconds:F1} metadata_ms={measured.Elapsed.TotalMilliseconds:F1} retained_bytes={GC.GetTotalMemory(false) - beforeMemory} peak_working_set_bytes={Process.GetCurrentProcess().PeakWorkingSet64}");
         Assert.Equal(count, fake.Items.Length);
         Assert.Equal(count, real.Items.Length);
         Assert.Equal(count, real.Statistics[ImportAction.Copy]);
+        Assert.Empty(Directory.GetFileSystemEntries(Destination));
+    }
+
+    [Theory]
+    [InlineData(1_000)]
+    [InlineData(10_000)]
+    [InlineData(100_000)]
+    public void RealFixtureCollectionBenchmark(int count)
+    {
+        var source = Source;
+        var fixture = Path.Combine(AppContext.BaseDirectory, "TestData", "Canon", "Canon_40D.jpg");
+        for (int i = 0; i < count; i++) File.Copy(fixture, Path.Combine(source, $"photo-{i:D6}.jpg"));
+        var memory = GC.GetTotalMemory(true);
+        var measured = new MeasuredDates(new FileCreationDatetimeExtractor(fs));
+        var sw = Stopwatch.StartNew();
+        var result = new ImportPlanner(fs, measured, new Renamer()).Plan(Options(ImportMode.Copy));
+        sw.Stop();
+        output.WriteLine($"REAL BENCHMARK files={count} planning_ms={sw.Elapsed.TotalMilliseconds:F1} metadata_ms={measured.Elapsed.TotalMilliseconds:F1} retained_bytes={GC.GetTotalMemory(false) - memory} peak_working_set_bytes={Process.GetCurrentProcess().PeakWorkingSet64}");
+        Assert.Equal(count, result.Items.Length);
+        Assert.Equal(count, result.Statistics[ImportAction.Copy]);
         Assert.Empty(Directory.GetFileSystemEntries(Destination));
     }
 
@@ -592,4 +615,102 @@ public sealed class ImportPlanTests(ITestOutputHelper output) : IDisposable
     }
 
     public void Dispose() => root.Delete(true);
+    [Theory]
+    [InlineData("No space left on device")]
+    [InlineData("Device disconnected")]
+    public void DestinationWriteFailureDoesNotRemoveOriginal(string error)
+    {
+        var source = Put(Source, "a.jpg");
+        var plan = Plan();
+        var faulty = ForwardingProxy<IFile>.Wrap(fs.File, (method, args) =>
+        {
+            if (method.Name == "Open" && args?[0] is string name && Path.GetFileName(name).StartsWith(".photosorter-"))
+                throw new IOException(error);
+            return (false, null);
+        });
+        var wrapper = ForwardingProxy<IFileSystem>.Wrap(fs, (method, args) =>
+            method.Name == "get_File" ? (true, faulty) : (false, null));
+        var result = new ImportExecutor(wrapper, new PhysicalFileIdentityProvider()).Execute(plan);
+        Assert.Equal(ImportStatus.Error, Assert.Single(result.Items).Status);
+        Assert.Equal("original", File.ReadAllText(source));
+        Assert.False(File.Exists(Target("a.jpg")));
+    }
+
+    [Fact]
+    public void SourceDeleteFailureIsPartialSuccessWithBothCopiesIntact()
+    {
+        var source = Put(Source, "a.jpg");
+        var plan = Plan();
+        var faulty = ForwardingProxy<IFile>.Wrap(fs.File, (method, args) =>
+        {
+            if (method.Name == "Delete" && Equals(args?[0], source)) throw new IOException("Source read only");
+            return (false, null);
+        });
+        var wrapper = ForwardingProxy<IFileSystem>.Wrap(fs, (method, args) =>
+            method.Name == "get_File" ? (true, faulty) : (false, null));
+        var item = Assert.Single(new ImportExecutor(wrapper, new PhysicalFileIdentityProvider()).Execute(plan).Items);
+        Assert.Equal(ImportStatus.PartialSuccess, item.Status);
+        Assert.False(item.SourceRemoved);
+        Assert.Equal(File.ReadAllText(source), File.ReadAllText(Target("a.jpg")));
+    }
+
+    [Fact]
+    public void CancellationWhenTemporaryFileIsOpenedDoesNotPublish()
+    {
+        var source = Put(Source, "a.jpg");
+        var plan = Plan();
+        using var cts = new CancellationTokenSource();
+        var faulty = ForwardingProxy<IFile>.Wrap(fs.File, (method, args) =>
+        {
+            if (method.Name == "Open" && args?[0] is string name && Path.GetFileName(name).StartsWith(".photosorter-"))
+                cts.Cancel();
+            return (false, null);
+        });
+        var wrapper = ForwardingProxy<IFileSystem>.Wrap(fs, (method, args) =>
+            method.Name == "get_File" ? (true, faulty) : (false, null));
+        var result = new ImportExecutor(wrapper, new PhysicalFileIdentityProvider()).Execute(plan, token: cts.Token);
+        Assert.Equal(ImportStatus.Cancelled, Assert.Single(result.Items).Status);
+        Assert.Equal("original", File.ReadAllText(source));
+        Assert.Empty(Directory.GetFiles(Destination, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void UnknownTemporaryFilesAreNeverRemoved()
+    {
+        var unknown = Put(Destination, ".photosorter-previous-crash.tmp", "do not remove");
+        Put(Source, "a.jpg");
+        var plan = Plan();
+        Assert.Equal(ImportStatus.Moved, Assert.Single(Execute(plan).Items).Status);
+        Assert.Equal("do not remove", File.ReadAllText(unknown));
+    }
+
+    [Fact]
+    public void RealLimitedVolumeAndCrossVolumeMove()
+    {
+        var volume = Environment.GetEnvironmentVariable("PHOTOSORTER_TEST_LIMITED_VOLUME");
+        if (string.IsNullOrEmpty(volume)) Assert.Skip("Requires a disposable 1 MiB test filesystem.");
+        var destination = Directory.CreateDirectory(Path.Combine(volume!, Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            var source = Path.Combine(Source, "large.jpg");
+            var bytes = new byte[2 * 1024 * 1024];
+            new Random(42).NextBytes(bytes);
+            File.WriteAllBytes(source, bytes);
+            var plan = Plan(Options(destination: destination));
+            var failed = Assert.Single(Execute(plan).Items);
+            Assert.Equal(ImportStatus.Error, failed.Status);
+            Assert.Equal(bytes, File.ReadAllBytes(source));
+            Assert.Empty(Directory.GetFiles(destination, "*", SearchOption.AllDirectories));
+            File.Delete(source);
+
+            var small = Put(Source, "small.jpg");
+            var stamp = File.GetLastWriteTimeUtc(small);
+            var move = Assert.Single(Execute(Plan(Options(destination: destination))).Items);
+            Assert.Equal(ImportStatus.Moved, move.Status);
+            Assert.False(File.Exists(small));
+            Assert.Equal("original", File.ReadAllText(move.Destination!));
+            Assert.Equal(stamp, File.GetLastWriteTimeUtc(move.Destination!));
+        }
+        finally { Directory.Delete(destination, true); }
+    }
 }

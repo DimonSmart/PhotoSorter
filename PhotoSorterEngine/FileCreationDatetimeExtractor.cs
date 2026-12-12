@@ -1,4 +1,3 @@
-using FFMediaToolkit.Decoding;
 using MetadataExtractor;
 using MetadataExtractor.Formats.Avi;
 using MetadataExtractor.Formats.Exif;
@@ -128,12 +127,7 @@ public class FileCreationDatetimeExtractor : IFileCreationDatetimeExtractor
         return result.Distinct().ToArray();
     }
 
-    private static string? ReadFfmpeg(string fileName)
-    {
-        FFmpegRuntime.EnsureConfigured();
-        using var file = MediaFile.Open(fileName);
-        return file.Info.Metadata.Metadata.TryGetValue("creation_time", out var raw) ? raw : null;
-    }
+    private static string? ReadFfmpeg(string fileName) => FFmpegRuntime.ReadCreationTime(fileName);
 
     public static void CollectDirectories(IReadOnlyList<MetadataExtractor.Directory> directories,
         ICollection<MediaDateCandidate> candidates, ICollection<MediaDateDiagnostic> diagnostics)

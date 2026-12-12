@@ -314,4 +314,36 @@ public sealed class WorkbenchTests : IDisposable
         Assert.Equal(expected, PreviewGridLayout.Columns(width));
 
     public void Dispose() => Directory.Delete(root, true);
+    [Fact]
+    public void LayoutWritesAreCoalescedAndFlushPersistsLastValue()
+    {
+        var vm = Create();
+        var original = Store.Load();
+        for (int i = 0; i < 50; i++) vm.Update(vm.Settings with { WindowWidth = 1000 + i });
+        Assert.Equal(original, Store.Load());
+        vm.FlushSettings();
+        Assert.Equal(1049, Store.Load().WindowWidth);
+    }
+
+    [Fact]
+    public async Task LargeFileListAppliesOnlyLatestFilterAndSort()
+    {
+        var fixture = AddMedia();
+        for (int i = 0; i < 1000; i++) File.Copy(fixture, Path.Combine(Source, $"photo-{i:D4}.jpg"));
+        var vm = Create();
+        await vm.AnalyzeAsync();
+        Assert.Equal(1001, vm.Files.Count);
+        vm.Search = "photo-";
+        vm.Search = "photo-009";
+        vm.Sort = PreviewSort.Name;
+        vm.Descending = true;
+        await vm.WaitForFileRefreshAsync();
+        Assert.Equal(10, vm.Files.Count);
+        Assert.Equal("photo-0099.jpg", vm.Files[0].Name);
+        vm.Search = "";
+        vm.Update(vm.Settings with { Fallback = !vm.Settings.Fallback });
+        await vm.WaitForFileRefreshAsync();
+        Assert.Empty(vm.Files);
+        Assert.Null(vm.CurrentPlan);
+    }
 }

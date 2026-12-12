@@ -1,3 +1,4 @@
+param([string]$PublishedExecutable)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $root 'PhotoSorter.CLI/PhotoSorter.CLI.csproj'
@@ -7,6 +8,14 @@ function Invoke-DotnetChecked {
     & dotnet @args
     if ($LASTEXITCODE -ne 0) { throw "dotnet failed: $LASTEXITCODE" }
 }
+function Invoke-Published {
+    if ($PublishedExecutable) { & $published @args }
+    else { & dotnet $published @args }
+}
+function Invoke-PublishedChecked {
+    Invoke-Published @args
+    if ($LASTEXITCODE -ne 0) { throw "Published CLI failed: $LASTEXITCODE" }
+}
 try {
     New-Item -ItemType Directory -Path "$temp/source", "$temp/destination" -Force | Out-Null
     $source = Join-Path $temp 'source'
@@ -14,6 +23,9 @@ try {
     $photo = Join-Path $source 'photo.jpg'
     Copy-Item (Join-Path $root 'PhotoSorterEngineTests/TestData/Canon/Canon_40D.jpg') $photo
     $hash = (Get-FileHash $photo).Hash
+    if ($PublishedExecutable) {
+        $published = (Resolve-Path $PublishedExecutable).Path
+    } else {
     Push-Location (Split-Path -Parent $project)
     try { Invoke-DotnetChecked run --no-build -c Release -- --PhotoSorter:Action=Help }
     finally { Pop-Location }
@@ -23,12 +35,13 @@ try {
     finally { Pop-Location }
     Invoke-DotnetChecked publish $project -c Release --no-restore -o "$temp/publish"
     $published = Join-Path $temp 'publish/PhotoSorter.CLI.dll'
+    }
     $env:PHOTOSORTER_FFMPEG_PATH = Join-Path $temp 'missing-ffmpeg'
     Push-Location $temp
     try {
-        Invoke-DotnetChecked $published --PhotoSorter:Action=Help
+        Invoke-PublishedChecked --PhotoSorter:Action=Help
         $parameters = @("--PhotoSorter:SourceDirectory=$source", "--PhotoSorter:DestinationDirectory=$destination", '--PhotoSorter:NamePattern=%YYYY%/%MM%', '--PhotoSorter:UseFileCreationDateIfNoExif=false')
-        $preview = & dotnet $published @parameters --PhotoSorter:Action=TestOnly --PhotoSorter:DateDiagnostics=true
+        $preview = Invoke-Published @parameters --PhotoSorter:Action=TestOnly --PhotoSorter:DateDiagnostics=true
         if ($LASTEXITCODE -ne 0) { throw "Preview failed: $LASTEXITCODE" }
         $preview | Write-Output
         $previewText = $preview -join "`n"
@@ -36,11 +49,11 @@ try {
             if (!$previewText.Contains($expected)) { throw "Date diagnostics missing: $expected" }
         }
         if ((Get-FileHash $photo).Hash -ne $hash -or @(Get-ChildItem $destination -Recurse -File).Count -ne 0) { throw 'TestOnly modified files' }
-        Invoke-DotnetChecked $published @parameters --PhotoSorter:Action=Sort --PhotoSorter:UseCopyInsteadOfMove=true
+        Invoke-PublishedChecked @parameters --PhotoSorter:Action=Sort --PhotoSorter:UseCopyInsteadOfMove=true
         $copied = Join-Path $destination '2008/05/photo.jpg'
         if (!(Test-Path $photo) -or (Get-FileHash $copied).Hash -ne $hash) { throw 'Copy smoke failed' }
         Remove-Item $copied
-        Invoke-DotnetChecked $published @parameters --PhotoSorter:Action=Sort --PhotoSorter:UseCopyInsteadOfMove=false
+        Invoke-PublishedChecked @parameters --PhotoSorter:Action=Sort --PhotoSorter:UseCopyInsteadOfMove=false
         if ((Test-Path $photo) -or (Get-FileHash $copied).Hash -ne $hash) { throw 'Move smoke failed' }
 
         Copy-Item (Join-Path $root 'PhotoSorterEngineTests/TestData/Canon/Canon_40D.jpg') $photo
@@ -50,14 +63,14 @@ try {
         Set-Content -Path $sidecar -Value 'sidecar'
         $renamed = Join-Path $destination '2008/05/photo_1.jpg'
         $conflictArgs = @($parameters) + @('--PhotoSorter:UseCopyInsteadOfMove=false', '--PhotoSorter:ComplimentaryFileExtensionsToDelete:0=.xmp')
-        $conflictPreview = & dotnet $published @conflictArgs --PhotoSorter:Action=TestOnly
+        $conflictPreview = Invoke-Published @conflictArgs --PhotoSorter:Action=TestOnly
         if ($LASTEXITCODE -ne 0) { throw "Conflict preview failed: $LASTEXITCODE" }
         $conflictText = $conflictPreview -join "`n"
         foreach ($expected in @('Move/NameConflictResolved', 'photo_1.jpg', 'delete sidecar', 'Plan Move: 1', 'Plan folder')) {
             if (!$conflictText.Contains($expected)) { throw "Conflict preview missing: $expected" }
         }
         if (!(Test-Path $photo) -or !(Test-Path $sidecar) -or (Test-Path $renamed) -or (Get-FileHash $copied).Hash -ne $existingHash) { throw 'Conflict preview modified files' }
-        Invoke-DotnetChecked $published @conflictArgs --PhotoSorter:Action=Sort
+        Invoke-PublishedChecked @conflictArgs --PhotoSorter:Action=Sort
         if ((Test-Path $photo) -or (Test-Path $sidecar) -or (Get-FileHash $renamed).Hash -ne $hash -or (Get-FileHash $copied).Hash -ne $existingHash) { throw 'Conflict execution differed from preview' }
     } finally { Pop-Location }
 } finally {

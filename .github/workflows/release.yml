@@ -1,0 +1,135 @@
+name: Release packages
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  verify:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/ci.yml
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, rid: win-x64 }
+          - { os: ubuntu-24.04, rid: linux-x64 }
+          - { os: macos-15, rid: osx-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc make curl openssl tar xz
+      - name: Native FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: bash scripts/build-ffmpeg.sh
+      - name: Native FFmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential xvfb libx11-6 libxext6 libxi6 libxrandr2 libxcursor1 libgl1 libfontconfig1 dbus-x11 xdotool scrot imagemagick
+          bash scripts/build-ffmpeg.sh
+      - name: Native FFmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          bash scripts/build-ffmpeg.sh
+          test -x PhotoSorterEngine/FFmpeg/osx-arm64/ffmpeg
+          test -x PhotoSorterEngine/FFmpeg/osx-arm64/ffprobe
+          test -s PhotoSorterEngine/FFmpeg/osx-arm64/distribution-source.txt
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.Substring(1) } else { "0.0.0-ci.$env:GITHUB_RUN_NUMBER" }
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Expected a vMAJOR.MINOR.PATCH version tag" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build and test engine and workbench
+        shell: pwsh
+        run: |
+          dotnet test PhotoSorterEngineTests/PhotoSorterEngineTests.csproj -c Release --logger "trx;LogFileName=engine.trx" --results-directory TestResults
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet test PhotoSorter.UI.Tests/PhotoSorter.UI.Tests.csproj -c Release --logger "trx;LogFileName=workbench.trx" --results-directory TestResults
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Real disk-full and cross-volume regression
+        if: runner.os == 'Linux'
+        run: bash scripts/limited-volume-test.sh
+      - name: Publish, archive, extract and test
+        shell: pwsh
+        run: ./scripts/package-release.ps1 -Rid '${{ matrix.rid }}' -Version '${{ steps.version.outputs.version }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-verification-${{ matrix.rid }}
+          path: TestResults
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.rid }}
+          path: artifacts/release/*
+          if-no-files-found: error
+  native-audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check pinned FFmpeg against NVD
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content -Raw scripts/build-ffmpeg.sh), '(?m)^version=(\d+\.\d+(?:\.\d+)?)$').Groups[1].Value
+          if (!$version) { throw 'FFmpeg version missing' }
+          $cpe = [Uri]::EscapeDataString("cpe:2.3:a:ffmpeg:ffmpeg:${version}:*:*:*:*:*:*:*")
+          $report = Invoke-RestMethod "https://services.nvd.nist.gov/rest/json/cves/2.0?cpeName=$cpe&noRejected"
+          if ($null -eq $report.totalResults) { throw 'Malformed NVD response' }
+          $report | ConvertTo-Json -Depth 100 | Set-Content ffmpeg-nvd-audit.json
+          if ($report.totalResults -ne @($report.vulnerabilities).Count) { throw 'Incomplete NVD result' }
+          # NVD's broad CPE ranges still match two already-fixed git-master memory leaks.
+          # The verified upstream tag contains d5873be583ada9e1fb887e2fe8dcfd4b12e0efcd.
+          $source = Get-Content -Raw scripts/build-ffmpeg.sh
+          $fixed = @()
+          if ($version -eq '9.1' -and $source -match '(?m)^sha256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433$') {
+            $fixed = @('CVE-2025-25468','CVE-2025-25469')
+          }
+          $unresolved = @($report.vulnerabilities | Where-Object { $_.cve.id -notin $fixed })
+          if ($unresolved.Count -gt 0) { throw "Unresolved FFmpeg CVEs: $($unresolved.cve.id -join ', ')" }
+          Write-Host "Native audit passed; verified fixed CVEs: $($fixed -join ', ')"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ffmpeg-native-audit
+          path: ffmpeg-nvd-audit.json
+  publish:
+    needs: [verify, package, native-audit]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require owner-selected license
+        run: test -s LICENSE
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: release
+      - name: Verify all six archives and checksums
+        run: |
+          cd release
+          test "$(find . -maxdepth 1 -name '*.sha256' | wc -l)" -eq 6
+          sha256sum --check *.sha256
+      - name: Publish verified artifacts and generated release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes --title "PhotoSorter $GITHUB_REF_NAME"

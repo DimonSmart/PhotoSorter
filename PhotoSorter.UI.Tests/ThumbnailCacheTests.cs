@@ -62,4 +62,38 @@ public sealed class ThumbnailCacheTests
         await cache.LoadAsync(1, CancellationToken.None);
         Assert.Equal(4, calls);
     }
+    [Fact]
+    public async Task ConcurrentRequestsShareDecodeAndCancellationIsIndependent()
+    {
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        var cache = new ThumbnailCache<string, byte[]>(_ =>
+        {
+            Interlocked.Increment(ref calls);
+            entered.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(10));
+            return [42];
+        });
+        using var cancelled = new CancellationTokenSource();
+        var first = cache.LoadAsync("photo", cancelled.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var second = cache.LoadAsync("photo", CancellationToken.None);
+        try { cancelled.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first); }
+        finally { release.Set(); }
+        Assert.NotNull(await second);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task ByteBudgetEvictsEvenBelowItemLimit()
+    {
+        int calls = 0;
+        var cache = new ThumbnailCache<int, byte[]>(_ => { calls++; return new byte[8]; },
+            capacity: 100, byteBudget: 12, sizeOf: x => x.LongLength);
+        await cache.LoadAsync(1, CancellationToken.None);
+        await cache.LoadAsync(2, CancellationToken.None);
+        await cache.LoadAsync(1, CancellationToken.None);
+        Assert.Equal(3, calls);
+    }
 }
