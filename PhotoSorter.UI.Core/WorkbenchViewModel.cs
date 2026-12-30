@@ -226,13 +226,31 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     }
 
     public string Status => IsAnalyzing && Progress is { } p
-        ? $"{(State == WorkbenchState.Cancelling ? "Cancelling…" : p.Phase.ToString())}: {p.Processed} / {p.Total?.ToString() ?? "?"} — {p.CurrentFile}\nSuccessful: {p.Successful} · Skipped: {p.Skipped} · Warnings: {p.Warnings} · Errors: {p.Errors}"
+        ? $"{(State == WorkbenchState.Cancelling ? "Cancelling…" : p.Phase.ToString())}: {p.Processed} / {p.Total?.ToString() ?? "?"}{ExecutionEstimate(p)} — {p.CurrentFile}\nSuccessful: {p.Successful} · Skipped: {p.Skipped} · Warnings: {p.Warnings} · Errors: {p.Errors}"
         : State + (string.IsNullOrEmpty(Message) ? "" : ": " + Message);
 
     public string Summary => LastResult is { } result ? ResultSummary(result) : CurrentPlan is not { } p ? "No current plan" :
-        $"Discovered {p.Items.Length}    Copy {Count(ImportAction.Copy)}    Move {Count(ImportAction.Move)}    In place {Count(ImportAction.AlreadyInPlace)}    Duplicate removal {Count(ImportAction.RemoveDuplicateSource)}    Skipped {Count(ImportAction.Skip) + Count(ImportAction.SkipIdentical)}    Errors {Count(ImportAction.Error)}\n" +
-        $"Files with warnings {(folders.FirstOrDefault()?.Warnings ?? 0)} · Files with errors {(folders.FirstOrDefault()?.Errors ?? 0)} · Diagnostics: {p.Diagnostics.Count(d => !d.IsError)} warnings / {p.Diagnostics.Count(d => d.IsError)} errors" +
-        string.Concat(p.Diagnostics.Where(d => d.ItemId == null).Select(d => "\n" + d.Message));
+        $"Discovered {p.Items.Length}" + Outcome("Copy", Count(ImportAction.Copy)) + Outcome("Move", Count(ImportAction.Move)) +
+        Outcome("In place", Count(ImportAction.AlreadyInPlace)) + Outcome("Duplicate removal", Count(ImportAction.RemoveDuplicateSource)) +
+        Outcome("Skipped", Count(ImportAction.Skip) + Count(ImportAction.SkipIdentical)) +
+        Outcome("Files with warnings", folders.FirstOrDefault()?.Warnings ?? 0) +
+        Outcome("Files with errors", folders.FirstOrDefault()?.Errors ?? 0);
+
+    private static string Outcome(string label, int count) => count == 0 ? "" : $"    {label} {count}";
+
+    public string ExecutionLabel
+    {
+        get
+        {
+            if (!Settings.Preview) return $"{Settings.Mode} without preview";
+            if (CurrentPlan == null || Count(ImportAction.RemoveDuplicateSource) > 0) return "Apply changes";
+            var count = Count(ImportAction.Copy) + Count(ImportAction.Move);
+            return count == 0 ? "Apply changes" : $"{Settings.Mode} {count} {(count == 1 ? "file" : "files")}";
+        }
+    }
+
+    public int FilterCount(PreviewFilter filter) => rows.Count(row => MatchesFilter(row, filter));
+
     private int Count(ImportAction action) => CurrentPlan?.Statistics.GetValueOrDefault(action) ?? 0;
 
     public IReadOnlyList<FolderNode> Folders => folders;

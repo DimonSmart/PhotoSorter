@@ -7,6 +7,7 @@ public sealed partial class WorkbenchViewModel
     private readonly Func<ImportPlan, IProgress<ImportProgress>, CancellationToken, ImportResult> execute;
     private TaskCompletionSource? operationFinished;
     private bool importing;
+    private readonly System.Diagnostics.Stopwatch executionTime = new();
     private ImportResult? lastResult;
     public ImportResult? LastResult { get => lastResult; private set => SetProperty(ref lastResult, value); }
     public bool IsShowingResults => LastResult != null;
@@ -57,6 +58,7 @@ public sealed partial class WorkbenchViewModel
         {
             var executingPlan = preview ? prepared! : await Task.Run(() => plan(options, reporter, cts.Token), cts.Token);
             cts.Token.ThrowIfCancellationRequested();
+            executionTime.Restart();
             State = WorkbenchState.Executing;
             Progress = new(ImportPhase.Execution, executingPlan.Items.Length, executingPlan.Items.Length, 0, 0, 0, 0, 0, null);
             Notify();
@@ -67,7 +69,17 @@ public sealed partial class WorkbenchViewModel
         }
         catch (OperationCanceledException) { State = WorkbenchState.Cancelled; Message = "Operation cancelled before execution completed."; }
         catch (Exception ex) { State = WorkbenchState.Failed; Message = ex.ToString(); }
-        finally { FinishOperation(); }
+        finally { executionTime.Stop(); FinishOperation(); }
+    }
+
+    private string ExecutionEstimate(ImportProgress progress)
+    {
+        var seconds = executionTime.Elapsed.TotalSeconds;
+        if (!executionTime.IsRunning || progress.Phase != ImportPhase.Execution || seconds < 1 ||
+            progress.Processed <= 0 || progress.Total is not int total || total <= progress.Processed) return "";
+        var rate = progress.Processed / seconds;
+        var remaining = (total - progress.Processed) / rate;
+        return $" · {rate:0.##} files/s · ~{Math.Ceiling(remaining)} s left";
     }
 
     private async Task ShowResultsAsync(ImportPlan executed, ImportResult result)
@@ -112,9 +124,8 @@ public sealed partial class WorkbenchViewModel
     }
 
     private static string ResultSummary(ImportResult result) =>
-        $"Results · Found {result.Items.Length}" + (result.Cancelled ? " · Cancelled" : "") + "\n" +
-        string.Join("    ", Enum.GetValues<ImportStatus>().Select(s => $"{ResultStatusText.Describe(s)}: {result.Statistics.GetValueOrDefault(s)}")) +
-        string.Concat(result.Diagnostics.Where(d => d.ItemId == null).Select(d => "\n" + d.Message));
+        $"Results · Found {result.Items.Length}" + (result.Cancelled ? " · Cancelled" : "") +
+        string.Concat(Enum.GetValues<ImportStatus>().Select(s => Outcome(ResultStatusText.Describe(s), result.Statistics.GetValueOrDefault(s))));
 
     private static string ResultDetails(ImportItem item, ImportItemResult result) =>
         $"Source: {item.Source}\nPlanned destination: {item.Destination ?? "Unassigned"}\nActual destination: {result.Destination ?? "Not placed"}\nPlanned action: {result.PlannedAction}\nActual status: {result.Status}\nSource removed: {result.SourceRemoved}\nPlanning reason: {item.Reason}\n" +

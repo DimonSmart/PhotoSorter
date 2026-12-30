@@ -17,8 +17,8 @@ public sealed record WorkbenchSettings
     public MediaType Media { get; init; } = MediaType.All;
     public string Sidecars { get; init; } = "";
     public bool Preview { get; init; } = true;
-    public double LeftWidth { get; init; } = 0.19;
-    public double RightWidth { get; init; } = 0.26;
+    public double LeftWidth { get; init; } = 0.16;
+    public double RightWidth { get; init; } = 0.23;
     public int WindowWidth { get; init; } = 1200;
     public int WindowHeight { get; init; } = 800;
 

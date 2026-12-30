@@ -47,9 +47,9 @@ public sealed partial class WorkbenchPage : Page
         ApplyWidths();
         vm.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(vm.Folders)) RebuildTree();
+            if (e.PropertyName == nameof(vm.Folders)) { RebuildTree(); UpdateShortcuts(); }
             if (e.PropertyName is nameof(vm.Files) or nameof(vm.View)) SyncFiles();
-            if (e.PropertyName == nameof(vm.Selected)) { SyncSelection(); UpdateDetails(); if (ViewerOverlay.Visibility == Visibility.Visible) UpdateViewer(); }
+            if (e.PropertyName == nameof(vm.Selected)) { SyncSelection(); UpdateDetails(); ApplyWidths(); if (ViewerOverlay.Visibility == Visibility.Visible) UpdateViewer(); }
             if (e.PropertyName == nameof(vm.PreviewMessage)) UpdateNotice();
             if (e.PropertyName is nameof(vm.Progress) or nameof(vm.IsAnalyzing)) UpdateProgress();
             if (e.PropertyName is nameof(vm.IsShowingResults) or nameof(vm.State)) UpdateResultMode();
@@ -206,6 +206,12 @@ public sealed partial class WorkbenchPage : Page
         if (!ExecuteButton.IsEnabled || vm.CurrentPlan == null)
             throw new InvalidOperationException("Preview execution button unavailable.");
         var copyPlan = vm.CurrentPlan;
+        EditImport(this, new RoutedEventArgs());
+        if (Setup.Visibility != Visibility.Visible || Resume.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("Cannot edit and resume preview.");
+        ResumeReview(this, new RoutedEventArgs());
+        if (Review.Visibility != Visibility.Visible || vm.CurrentPlan != copyPlan)
+            throw new InvalidOperationException("Preview lost on return.");
         Trace("Executing Copy");
         await vm.ExecuteCommand.ExecuteAsync(null);
         await Task.Delay(150);
@@ -313,8 +319,67 @@ public sealed partial class WorkbenchPage : Page
             vm.Update(vm.Settings with { Culture = culture.Text, Sidecars = sidecars.Text });
     }
 
+    private void EditImport(object sender, RoutedEventArgs e) => ShowReview(false);
+    private void ResumeReview(object sender, RoutedEventArgs e) => ShowReview(true);
+
+    private void ShowReview(bool visible)
+    {
+        Setup.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
+        Review.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateShortcuts()
+    {
+        Shortcuts.Children.Clear();
+        if (vm.CurrentPlan == null) return;
+        foreach (var filter in new[] { PreviewFilter.Warnings, PreviewFilter.Errors, PreviewFilter.Duplicates, PreviewFilter.Skipped })
+        {
+            var count = vm.FilterCount(filter);
+            if (count == 0) continue;
+            var button = new Button { Content = $"{filter} ({count})", HorizontalAlignment = HorizontalAlignment.Stretch };
+            button.Click += (_, _) =>
+            {
+                SearchBox.Text = "";
+                vm.Folder = vm.Folders[0];
+                FolderTree.SelectedNode = FolderTree.RootNodes.FirstOrDefault();
+                FilterBox.SelectedIndex = (int)filter;
+            };
+            Shortcuts.Children.Add(button);
+        }
+    }
+
+    private async void ShowDiagnostics(object sender, RoutedEventArgs e)
+    {
+        var diagnostics = vm.LastResult?.Diagnostics ?? vm.CurrentPlan?.Diagnostics ?? [];
+        var lines = diagnostics.GroupBy(d => (d.IsError, d.Code, d.Message))
+            .OrderByDescending(g => g.Key.IsError).ThenByDescending(g => g.Count())
+            .Select(g => $"{g.Count()} × {(g.Key.IsError ? "Error" : "Warning")} ({g.Key.Code})  {g.Key.Message}");
+        var log = Wrapped(string.Join("\n\n", lines));
+        log.IsTextSelectionEnabled = true;
+        await new ContentDialog { XamlRoot = XamlRoot, Title = "Diagnostics", CloseButtonText = "Close",
+            Content = new ScrollViewer { Content = log, MaxHeight = 420 } }.ShowAsync();
+    }
+
     private void UpdateResultMode()
     {
+        var settings = vm.Settings;
+        if (vm.State is WorkbenchState.Analyzing or WorkbenchState.DirectPlanning or WorkbenchState.Executing or WorkbenchState.Results)
+            ShowReview(true);
+        else if (vm.State is WorkbenchState.Initial or WorkbenchState.PreviewDisabled)
+            ShowReview(false);
+        Resume.Visibility = vm.CurrentPlan != null || vm.IsShowingResults ? Visibility.Visible : Visibility.Collapsed;
+        Resume.Content = vm.IsShowingResults ? "Return to results" : "Return to preview";
+        Analyze.Visibility = settings.Preview ? Visibility.Visible : Visibility.Collapsed;
+        Direct.Visibility = settings.Preview ? Visibility.Collapsed : Visibility.Visible;
+        ExecuteButton.Visibility = vm.IsShowingResults || !settings.Preview ? Visibility.Collapsed : Visibility.Visible;
+        ExecuteButton.Content = Direct.Content = vm.ExecutionLabel;
+        EditButton.IsEnabled = !vm.IsAnalyzing;
+        EditButton.Visibility = vm.IsShowingResults ? Visibility.Collapsed : Visibility.Visible;
+        if (!vm.IsShowingResults)
+            Route.Text = $"{settings.Source}  →  {settings.Destination}     ·     {settings.Mode}   ·   {settings.Media}";
+        var diagnostics = vm.LastResult?.Diagnostics ?? vm.CurrentPlan?.Diagnostics ?? [];
+        LogButton.Visibility = diagnostics.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
+        LogButton.Content = $"Diagnostics · {diagnostics.Count(d => d.IsError)} errors · {diagnostics.Count(d => !d.IsError)} warnings";
         FolderHeader.Text = vm.IsShowingResults ? "Result categories" : "Destination folders";
         FilterBox.Visibility = vm.IsShowingResults ? Visibility.Collapsed : Visibility.Visible;
         NextImportButton.Visibility = vm.IsShowingResults ? Visibility.Visible : Visibility.Collapsed;
@@ -375,6 +440,7 @@ public sealed partial class WorkbenchPage : Page
         try
         {
             bool grid = vm.View == PreviewView.Grid;
+            TileSize.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
             GridFiles.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
             FileList.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
             GridButton.IsEnabled = !grid; TableButton.IsEnabled = grid;
@@ -416,9 +482,15 @@ public sealed partial class WorkbenchPage : Page
         if (vm.View == PreviewView.Table && list == FileList)
             vm.Selected = list.SelectedItem as FileRow;
     }
+    private void TileSizeChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (initialized && vm.View == PreviewView.Grid) RebuildGridRows();
+    }
+
     private void RebuildGridRows()
     {
-        gridColumns = PreviewGridLayout.Columns(GridFiles.ActualWidth);
+        var size = TileSize.Value;
+        gridColumns = PreviewGridLayout.Columns(GridFiles.ActualWidth, size);
         var columns = gridColumns;
         var source = vm.Files;
         var revision = ++gridRevision;
@@ -433,7 +505,7 @@ public sealed partial class WorkbenchPage : Page
         {
             (GridCard[][] Rows, Dictionary<int, GridCard> Cards) Build()
             {
-                var cards = source.Select(r => new GridCard(r)).ToArray();
+                var cards = source.Select(r => new GridCard(r, size)).ToArray();
                 return (cards.Chunk(columns).ToArray(), cards.ToDictionary(c => c.Row.Item.Id));
             }
             var projection = source.Count >= 1000 ? await Task.Run(Build) : Build();
@@ -448,7 +520,7 @@ public sealed partial class WorkbenchPage : Page
     }
     private void GridFilesSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (initialized && vm.View == PreviewView.Grid && PreviewGridLayout.Columns(e.NewSize.Width) != gridColumns)
+        if (initialized && vm.View == PreviewView.Grid && PreviewGridLayout.Columns(e.NewSize.Width, TileSize.Value) != gridColumns)
             RebuildGridRows();
     }
     private void GridCardSelected(object sender, RoutedEventArgs e)
@@ -616,7 +688,7 @@ public sealed partial class WorkbenchPage : Page
     private void LayoutSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (!initialized) return;
-        ConfigurationPanel.Width = Math.Max(620, e.NewSize.Width - 24);
+        ConfigurationPanel.Width = Math.Clamp(e.NewSize.Width - 48, 560, 720);
         Workspace.Width = Math.Max(650, e.NewSize.Width - 24);
         WorkspaceScroll.HorizontalScrollBarVisibility = e.NewSize.Width - 24 < 650 ? ScrollBarVisibility.Visible : ScrollBarVisibility.Auto;
     }
@@ -626,22 +698,35 @@ public sealed partial class WorkbenchPage : Page
         Workspace.Height = e.NewSize.Height;
     }
 
+    private void PanelChanged(object sender, RoutedEventArgs e)
+    {
+        if (initialized) ApplyWidths();
+    }
+
     private void ApplyWidths()
     {
-        var left = Math.Clamp(vm.Settings.LeftWidth, .15, .35);
-        var right = Math.Clamp(vm.Settings.RightWidth, .2, .4);
+        bool tree = TreeToggle.IsChecked == true;
+        bool details = Inspector.SelectedIndex == 1 || Inspector.SelectedIndex == 0 && vm.Selected != null;
+        NavigationPanel.Visibility = LeftGrip.Visibility = tree ? Visibility.Visible : Visibility.Collapsed;
+        InspectorPanel.Visibility = RightGrip.Visibility = details ? Visibility.Visible : Visibility.Collapsed;
+        LeftColumn.MinWidth = tree ? 130 : 0;
+        RightColumn.MinWidth = details ? 180 : 0;
+        Workspace.ColumnDefinitions[1].Width = new GridLength(tree ? 8 : 0);
+        Workspace.ColumnDefinitions[3].Width = new GridLength(details ? 8 : 0);
+        var left = tree ? Math.Clamp(vm.Settings.LeftWidth, .12, .35) : 0;
+        var right = details ? Math.Clamp(vm.Settings.RightWidth, .18, .4) : 0;
         LeftColumn.Width = new GridLength(left, GridUnitType.Star);
         RightColumn.Width = new GridLength(right, GridUnitType.Star);
         CenterColumn.Width = new GridLength(1-left-right, GridUnitType.Star);
     }
     private void LeftDragged(object sender, DragDeltaEventArgs e)
     {
-        vm.Update(vm.Settings with { LeftWidth = Math.Clamp(vm.Settings.LeftWidth + e.HorizontalChange / Math.Max(1, Workspace.ActualWidth), .15, .35) });
+        vm.Update(vm.Settings with { LeftWidth = Math.Clamp(vm.Settings.LeftWidth + e.HorizontalChange / Math.Max(1, Workspace.ActualWidth), .12, .35) });
         ApplyWidths();
     }
     private void RightDragged(object sender, DragDeltaEventArgs e)
     {
-        vm.Update(vm.Settings with { RightWidth = Math.Clamp(vm.Settings.RightWidth - e.HorizontalChange / Math.Max(1, Workspace.ActualWidth), .2, .4) });
+        vm.Update(vm.Settings with { RightWidth = Math.Clamp(vm.Settings.RightWidth - e.HorizontalChange / Math.Max(1, Workspace.ActualWidth), .18, .4) });
         ApplyWidths();
     }
 }

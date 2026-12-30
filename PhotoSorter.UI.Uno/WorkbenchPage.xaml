@@ -15,8 +15,19 @@
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollBarVisibility="Auto" MaxHeight="270">
-            <StackPanel x:Name="ConfigurationPanel" Spacing="6" MinWidth="620">
+        <ScrollViewer x:Name="Setup" Grid.RowSpan="4" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalContentAlignment="Center" HorizontalContentAlignment="Center">
+            <StackPanel x:Name="ConfigurationPanel" Spacing="14" Width="600">
+                <Grid>
+                    <TextBlock Text="Import settings" FontSize="26" FontWeight="SemiBold"/>
+                    <Button Content="•••" HorizontalAlignment="Right" AutomationProperties.Name="Application menu">
+                        <Button.Flyout>
+                            <MenuFlyout>
+                                <MenuFlyoutItem Text="Settings…" Click="OpenSettings"/>
+                                <MenuFlyoutItem Text="About" Click="OpenAbout"/>
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
+                </Grid>
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBlock Text="Source" VerticalAlignment="Center"/>
@@ -30,29 +41,50 @@
                     <Button Grid.Column="2" Content="Browse…" Click="BrowseDestination" IsEnabled="{Binding CanEditConfiguration}"/>
                 </Grid>
                 <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <ComboBox x:Name="ModeBox" IsEnabled="{Binding CanEditConfiguration}" Header="Operation" HorizontalAlignment="Stretch" SelectionChanged="ConfigurationChanged"/>
-                    <TextBox x:Name="PatternBox" IsEnabled="{Binding CanEditConfiguration}" Grid.Column="1" Header="Folder pattern" TextChanged="ConfigurationChanged"/>
-                    <ComboBox x:Name="PresetBox" IsEnabled="{Binding CanEditConfiguration}" Grid.Column="2" Header="Presets" HorizontalAlignment="Stretch" SelectionChanged="PresetChanged"/>
-                    <ComboBox x:Name="MediaBox" IsEnabled="{Binding CanEditConfiguration}" Grid.Column="3" Header="Media type" SelectionChanged="ConfigurationChanged"/>
-                    <Button Grid.Column="4" Content="Settings…" VerticalAlignment="Bottom" Click="OpenSettings" IsEnabled="{Binding CanEditConfiguration}"/>
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+                    <ComboBox x:Name="ModeBox" Header="Operation" HorizontalAlignment="Stretch" SelectionChanged="ConfigurationChanged"/>
+                    <ComboBox x:Name="MediaBox" Grid.Column="1" Header="Media type" HorizontalAlignment="Stretch" SelectionChanged="ConfigurationChanged"/>
+                    <ComboBox x:Name="PresetBox" Grid.Column="2" Header="Presets" PlaceholderText="Choose folder pattern" HorizontalAlignment="Stretch" SelectionChanged="PresetChanged"/>
+                </Grid>
+                <Grid>
+                    <TextBox x:Name="PatternBox" Header="Folder pattern" TextChanged="ConfigurationChanged"/>
                 </Grid>
                 <TextBlock Text="{Binding Example}" TextWrapping="Wrap" FontSize="12"/>
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <CheckBox x:Name="FallbackBox" IsEnabled="{Binding CanEditConfiguration}" Content="File creation fallback" Checked="ConfigurationChanged" Unchecked="ConfigurationChanged"/>
                     <CheckBox x:Name="PreviewBox" IsEnabled="{Binding CanEditConfiguration}" Content="Preview" Checked="ConfigurationChanged" Unchecked="ConfigurationChanged"/>
-                    <Button Content="Analyze" Command="{Binding AnalyzeCommand}"/>
-                    <Button Content="About" Click="OpenAbout"/>
                 </StackPanel>
                 <TextBlock Text="{Binding Validation}" TextWrapping="Wrap" FontSize="12"/>
                 <TextBlock x:Name="PickerError" TextWrapping="Wrap" FontSize="12"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                    <Button x:Name="Resume" Content="Return to preview" Click="ResumeReview"/>
+                    <Button x:Name="Analyze" Content="Analyze files →" Command="{Binding AnalyzeCommand}" Style="{StaticResource AccentButtonStyle}"/>
+                    <Button x:Name="Direct" Command="{Binding ExecuteCommand}" Visibility="Collapsed"/>
+                </StackPanel>
             </StackPanel>
         </ScrollViewer>
-        <Border Grid.Row="1" BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}" BorderThickness="0,1,0,1" Padding="0,8">
-            <ScrollViewer MaxHeight="90" VerticalScrollBarVisibility="Auto">
-                <TextBlock Text="{Binding Summary}" TextWrapping="Wrap"/>
+        <Grid x:Name="Review" Grid.RowSpan="4" RowSpacing="6" Visibility="Collapsed">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Button x:Name="EditButton" Content="← Edit import" Click="EditImport"/>
+            <TextBlock Grid.Column="1" x:Name="Route" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                <ToggleButton x:Name="TreeToggle" Content="Folders" IsChecked="True" Click="PanelChanged"/>
+                <ComboBox x:Name="Inspector" SelectionChanged="PanelChanged" SelectedIndex="0">
+                    <ComboBoxItem Content="Details · Auto"/>
+                    <ComboBoxItem Content="Details · Pinned"/>
+                    <ComboBoxItem Content="Details · Off"/>
+                </ComboBox>
+            </StackPanel>
+        </Grid>
+        <Grid Grid.Row="1" ColumnSpacing="8">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalAlignment="Center">
+                <TextBlock Text="{Binding Summary}"/>
             </ScrollViewer>
-        </Border>
+            <Button Grid.Column="1" x:Name="LogButton" Click="ShowDiagnostics"/>
+        </Grid>
         <ScrollViewer x:Name="WorkspaceScroll" Grid.Row="2" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" SizeChanged="WorkspaceSizeChanged">
             <Grid x:Name="Workspace" MinWidth="650" ColumnSpacing="6">
                 <Grid.ColumnDefinitions>
@@ -62,28 +94,32 @@
                     <ColumnDefinition Width="8"/>
                     <ColumnDefinition x:Name="RightColumn" Width="26*" MinWidth="180"/>
                 </Grid.ColumnDefinitions>
-                <Grid RowSpacing="4">
+                <Grid x:Name="NavigationPanel" RowSpacing="4">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <TextBlock Style="{StaticResource SectionHeader}" x:Name="FolderHeader" Text="Destination folders"/>
+                    <StackPanel Spacing="4">
+                        <TextBlock Style="{StaticResource SectionHeader}" x:Name="FolderHeader" Text="Destination folders"/>
+                        <StackPanel x:Name="Shortcuts" Spacing="3"/>
+                    </StackPanel>
                     <TreeView x:Name="FolderTree" Grid.Row="1" SelectionMode="Single" ItemInvoked="FolderInvoked"/>
                 </Grid>
-                <Thumb Grid.Column="1" DragDelta="LeftDragged" Background="{ThemeResource SystemControlForegroundBaseLowBrush}" HorizontalAlignment="Stretch"/>
+                <Thumb x:Name="LeftGrip" Grid.Column="1" DragDelta="LeftDragged" Background="{ThemeResource SystemControlForegroundBaseLowBrush}" HorizontalAlignment="Stretch"/>
                 <Grid Grid.Column="2" RowSpacing="6">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <Grid ColumnSpacing="6">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBox x:Name="SearchBox" PlaceholderText="Search file name" TextChanged="SearchChanged"/>
-                        <Button x:Name="GridButton" Grid.Column="1" Content="Grid" Click="ShowGrid"/>
-                        <Button x:Name="TableButton" Grid.Column="2" Content="Table" Click="ShowTable"/>
-                    </Grid>
-                    <Grid Grid.Row="1" ColumnSpacing="4">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <ComboBox x:Name="FilterBox" SelectionChanged="FilterChanged" HorizontalAlignment="Stretch"/>
-                        <ComboBox x:Name="SortBox" Grid.Column="1" SelectionChanged="SortChanged" HorizontalAlignment="Stretch"/>
-                        <Button x:Name="SortDirection" Grid.Column="2" Content="↑" Click="ReverseSort" ToolTipService.ToolTip="Reverse sort"/>
-                    </Grid>
+                    <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" HorizontalContentAlignment="Stretch">
+                        <Grid ColumnSpacing="4" MinWidth="540">
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBox x:Name="SearchBox" PlaceholderText="Search files" TextChanged="SearchChanged"/>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                                <ComboBox x:Name="FilterBox" SelectionChanged="FilterChanged" Width="142"/>
+                                <ComboBox x:Name="SortBox" SelectionChanged="SortChanged" Width="132"/>
+                                <Button x:Name="SortDirection" Content="↑" Click="ReverseSort" ToolTipService.ToolTip="Reverse sort"/>
+                                <Button x:Name="GridButton" Content="Grid" Click="ShowGrid"/>
+                                <Button x:Name="TableButton" Content="Table" Click="ShowTable"/>
+                            </StackPanel>
+                        </Grid>
+                    </ScrollViewer>
                     <TextBlock Grid.Row="2" Text="{Binding FileCount}" FontSize="12"/>
                     <Grid Grid.Row="3">
                         <ListView x:Name="GridFiles" SelectionMode="None" SizeChanged="GridFilesSizeChanged">
@@ -102,22 +138,17 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Button Width="148" Height="166" Margin="3" Padding="0"
+                                                <Button Width="{Binding Width}" Height="{Binding Height}" ToolTipService.ToolTip="{Binding Caption}" Margin="3" Padding="0"
                                                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                                                         BorderThickness="{Binding BorderThickness}" BorderBrush="{Binding BorderBrush}"
                                                         Click="GridCardSelected" DoubleTapped="GridCardDoubleTapped">
-                                                    <Grid RowSpacing="3" Padding="6">
+                                                    <Grid RowSpacing="2" Padding="3">
                                                         <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                                         <Border Background="{ThemeResource SystemControlBackgroundBaseLowBrush}">
                                                             <local:PreviewThumbnail Row="{Binding Row}" PixelLimit="256"/>
                                                         </Border>
                                                         <TextBlock Grid.Row="1" Text="{Binding Row.Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" FontSize="12"/>
-                                                        <TextBlock Grid.Row="2" Text="{Binding Row.Date}" FontSize="12"/>
-                                                        <Grid Grid.Row="3" ColumnSpacing="4">
-                                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                                            <TextBlock Text="{Binding Row.Action}" FontSize="11"/>
-                                                            <TextBlock Grid.Column="1" Text="{Binding Row.Attention}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" FontSize="11" HorizontalAlignment="Right"/>
-                                                        </Grid>
+                                                        <TextBlock Grid.Row="2" Text="{Binding Badge}" FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                                                     </Grid>
                                                 </Button>
                                             </DataTemplate>
@@ -166,8 +197,8 @@
                         </Border>
                     </Grid>
                 </Grid>
-                <Thumb Grid.Column="3" DragDelta="RightDragged" Background="{ThemeResource SystemControlForegroundBaseLowBrush}" HorizontalAlignment="Stretch"/>
-                <Grid Grid.Column="4" RowSpacing="4">
+                <Thumb x:Name="RightGrip" Grid.Column="3" DragDelta="RightDragged" Background="{ThemeResource SystemControlForegroundBaseLowBrush}" HorizontalAlignment="Stretch"/>
+                <Grid x:Name="InspectorPanel" Grid.Column="4" RowSpacing="4">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                     <TextBlock Style="{StaticResource SectionHeader}" Text="Details"/>
                     <Border Grid.Row="1" Height="132" Background="{ThemeResource SystemControlBackgroundBaseLowBrush}" CornerRadius="4">
@@ -197,7 +228,9 @@
                 <ProgressBar x:Name="AnalysisProgress" Visibility="Collapsed"/>
             </StackPanel>
             <Button Grid.Column="1" Content="Cancel" Command="{Binding CancelCommand}"/>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6"><Button x:Name="ExecuteButton" Content="Execute" Command="{Binding ExecuteCommand}"/><Button x:Name="NextImportButton" Content="Next import" Command="{Binding NextImportCommand}" Visibility="Collapsed"/><Button x:Name="CloseResultsButton" Content="Close results" Command="{Binding CloseResultsCommand}" Visibility="Collapsed"/></StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6"><Slider x:Name="TileSize" Width="108" Minimum="116" Maximum="256" StepFrequency="20" Value="156" ValueChanged="TileSizeChanged" AutomationProperties.Name="Thumbnail size"/>
+                <Button Style="{StaticResource AccentButtonStyle}" x:Name="ExecuteButton" Content="Execute" Command="{Binding ExecuteCommand}"/><Button x:Name="NextImportButton" Content="Next import" Command="{Binding NextImportCommand}" Visibility="Collapsed"/><Button x:Name="CloseResultsButton" Content="Close results" Command="{Binding CloseResultsCommand}" Visibility="Collapsed"/></StackPanel>
+        </Grid>
         </Grid>
         <Grid x:Name="ViewerOverlay" Grid.RowSpan="4" Visibility="Collapsed"
               Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" KeyDown="ViewerKeyDown" Padding="12" RowSpacing="8">
