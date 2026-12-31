@@ -35,12 +35,12 @@ public sealed partial class WorkbenchPage : Page
         this.vm = vm; this.picker = picker;
         InitializeComponent();
         DataContext = vm;
-        ModeBox.ItemsSource = Enum.GetValues<ImportMode>();
         MediaBox.ItemsSource = Enum.GetValues<MediaType>();
         PresetBox.ItemsSource = new[] { "%YYYY%/%MM%", "%YYYY%/%MMM%", "%YYYY%/%MM%/%dd%", "%YYYY%/%MM%%Comment%" };
         var s = vm.Settings;
         SourceBox.Text = s.Source; DestinationBox.Text = s.Destination; PatternBox.Text = s.Pattern;
-        ModeBox.SelectedItem = s.Mode; MediaBox.SelectedItem = s.Media;
+        MoveSwitch.IsOn = s.Mode == ImportMode.Move;
+        MediaBox.SelectedItem = s.Media;
         FallbackBox.IsChecked = s.Fallback; PreviewBox.IsChecked = s.Preview;
         FilterBox.ItemsSource = FilterLabels; FilterBox.SelectedIndex = (int)vm.Filter;
         SortBox.ItemsSource = SortLabels; SortBox.SelectedIndex = (int)vm.Sort;
@@ -196,7 +196,7 @@ public sealed partial class WorkbenchPage : Page
         File.Copy(fixture, photo);
         SourceBox.Text = source;
         DestinationBox.Text = copyDestination;
-        ModeBox.SelectedItem = ImportMode.Copy;
+        MoveSwitch.IsOn = false;
         PreviewBox.IsChecked = true;
         ConfigurationChanged(this, new RoutedEventArgs());
         Trace($"Copy settings: {vm.Settings.Source} -> {vm.Settings.Destination}; {vm.Settings.Mode}");
@@ -222,8 +222,7 @@ public sealed partial class WorkbenchPage : Page
             throw new InvalidOperationException("Uno Copy result mismatch.");
         vm.NextImport();
         DestinationBox.Text = moveDestination;
-        ModeBox.SelectedItem = ImportMode.Move;
-        ConfigurationChanged(this, new RoutedEventArgs());
+        MoveSwitch.IsOn = true;
         Trace($"Move settings: {vm.Settings.Source} -> {vm.Settings.Destination}; {vm.Settings.Mode}");
         await vm.AnalyzeAsync();
         await Task.Delay(150);
@@ -246,7 +245,7 @@ public sealed partial class WorkbenchPage : Page
             vm.NextImport();
             File.Copy(videoFixture, Path.Combine(source, "video.mp4"));
             DestinationBox.Text = copyDestination;
-            ModeBox.SelectedItem = ImportMode.Copy;
+            MoveSwitch.IsOn = false;
             ConfigurationChanged(this, new RoutedEventArgs());
             await vm.AnalyzeAsync();
             var video = vm.Files.Single();
@@ -265,7 +264,7 @@ public sealed partial class WorkbenchPage : Page
         vm.Update(vm.Settings with
         {
             Source = SourceBox.Text, Destination = DestinationBox.Text, Pattern = PatternBox.Text,
-            Mode = ModeBox.SelectedItem is ImportMode m ? m : ImportMode.Copy,
+            Mode = MoveSwitch.IsOn ? ImportMode.Move : ImportMode.Copy,
             Media = MediaBox.SelectedItem is MediaType t ? t : MediaType.All,
             Fallback = FallbackBox.IsChecked == true, Preview = PreviewBox.IsChecked == true
         });

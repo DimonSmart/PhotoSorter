@@ -41,13 +41,14 @@
                     <Button Grid.Column="2" Content="Browse…" Click="BrowseDestination" IsEnabled="{Binding CanEditConfiguration}"/>
                 </Grid>
                 <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
-                    <ComboBox x:Name="ModeBox" Header="Operation" HorizontalAlignment="Stretch" SelectionChanged="ConfigurationChanged"/>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+                    <ToggleSwitch x:Name="MoveSwitch" Header="Operation" OffContent="Copy" OnContent="Move" Toggled="ConfigurationChanged"/>
                     <ComboBox x:Name="MediaBox" Grid.Column="1" Header="Media type" HorizontalAlignment="Stretch" SelectionChanged="ConfigurationChanged"/>
-                    <ComboBox x:Name="PresetBox" Grid.Column="2" Header="Presets" PlaceholderText="Choose folder pattern" HorizontalAlignment="Stretch" SelectionChanged="PresetChanged"/>
                 </Grid>
-                <Grid>
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
                     <TextBox x:Name="PatternBox" Header="Folder pattern" TextChanged="ConfigurationChanged"/>
+                    <ComboBox x:Name="PresetBox" Grid.Column="1" Header="Presets" PlaceholderText="Choose folder pattern" HorizontalAlignment="Stretch" SelectionChanged="PresetChanged"/>
                 </Grid>
                 <TextBlock Text="{Binding Example}" TextWrapping="Wrap" FontSize="12"/>
                 <StackPanel Orientation="Horizontal" Spacing="12">
