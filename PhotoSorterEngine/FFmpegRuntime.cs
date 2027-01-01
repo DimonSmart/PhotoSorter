@@ -18,26 +18,27 @@ internal static class FFmpegRuntime
         return null;
     }
 
-    internal static (int Width, int Height) ReadSize(string path)
+    internal static (int Width, int Height) ReadSize(string path, CancellationToken token = default)
     {
-        using var probe = Probe(path, "stream=width,height");
+        using var probe = Probe(path, "stream=width,height", token);
         var streams = probe.RootElement.GetProperty("streams");
         if (streams.GetArrayLength() == 0) throw new InvalidDataException("No video stream.");
         var stream = streams[0];
         return (stream.GetProperty("width").GetInt32(), stream.GetProperty("height").GetInt32());
     }
 
-    private static JsonDocument Probe(string path, string entries)
+    private static JsonDocument Probe(string path, string entries, CancellationToken token = default)
         => JsonDocument.Parse(Run("ffprobe",
             ["-v", "error", "-max_alloc", "134217728", "-protocol_whitelist", "file",
              "-select_streams", "v:0", "-show_entries", entries, "-of", "json", "-i", Path.GetFullPath(path)],
-            1024 * 1024));
+            1024 * 1024, token));
 
-    internal static byte[] Run(string program, string[] arguments, int outputLimit)
-        => RunAsync(program, arguments, outputLimit).GetAwaiter().GetResult();
+    internal static byte[] Run(string program, string[] arguments, int outputLimit, CancellationToken token = default)
+        => RunAsync(program, arguments, outputLimit, token).GetAwaiter().GetResult();
 
-    private static async Task<byte[]> RunAsync(string program, string[] arguments, int outputLimit)
+    private static async Task<byte[]> RunAsync(string program, string[] arguments, int outputLimit, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var rid = RuntimeInformation.RuntimeIdentifier;
         var folder = Environment.GetEnvironmentVariable("PHOTOSORTER_FFMPEG_PATH");
         if (string.IsNullOrWhiteSpace(folder)) folder = Path.Combine(AppContext.BaseDirectory, "FFmpeg", rid);
@@ -54,7 +55,8 @@ internal static class FFmpegRuntime
         };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         using var process = Process.Start(info) ?? throw new InvalidOperationException($"Could not start {program}.");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
         var stdout = ReadBoundedAsync(process.StandardOutput.BaseStream, outputLimit, timeout.Token);
         var stderr = ReadBoundedAsync(process.StandardError.BaseStream, 64 * 1024, timeout.Token);
         var exited = process.WaitForExitAsync(timeout.Token);
@@ -79,6 +81,7 @@ internal static class FFmpegRuntime
             catch (Exception killError) when (killError is InvalidOperationException or System.ComponentModel.Win32Exception) { }
             timeout.Cancel();
             try { await Task.WhenAll(stdout, stderr, exited).ConfigureAwait(false); } catch { }
+            token.ThrowIfCancellationRequested();
             if (ex is OperationCanceledException) throw new TimeoutException($"{program} exceeded the media processing time limit.", ex);
             throw;
         }

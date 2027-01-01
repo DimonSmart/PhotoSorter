@@ -13,7 +13,7 @@ public sealed class GridCard(FileRow row, double tileSize) : ObservableObject
     public string Caption => $"{Row.Date} · {Row.Action} · {Row.Attention}";
     public string Badge => Row.Result != null ? Row.Attention :
         string.Join(" · ", new[] {
-            Row.Item.Action is ImportAction.Copy or ImportAction.Move ? "" : Row.Action,
+            Row.Action,
             Row.Attention == "OK" ? "" : Row.Attention
         }.Where(value => value.Length > 0));
     private bool isSelected;

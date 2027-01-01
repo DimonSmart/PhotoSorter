@@ -128,7 +128,7 @@ public sealed partial class WorkbenchViewModel
         string.Concat(Enum.GetValues<ImportStatus>().Select(s => Outcome(ResultStatusText.Describe(s), result.Statistics.GetValueOrDefault(s))));
 
     private static string ResultDetails(ImportItem item, ImportItemResult result) =>
-        $"Source: {item.Source}\nPlanned destination: {item.Destination ?? "Unassigned"}\nActual destination: {result.Destination ?? "Not placed"}\nPlanned action: {result.PlannedAction}\nActual status: {result.Status}\nSource removed: {result.SourceRemoved}\nPlanning reason: {item.Reason}\n" +
+        $"Source: {item.Source}\nPlanned destination: {item.Destination ?? "Unassigned"}\nActual destination: {result.Destination ?? "Not placed"}\nPlanned action: {result.PlannedAction}\nActual status: {result.Status}\nSource removed: {result.SourceRemoved}\nPlanning reason: {new FileRow(item).ReasonText}\n{new FileRow(item).MatchText}\n" +
         (result.Status == ImportStatus.RequiresReplanning ? "Analyze again before retrying.\n" : "") +
         string.Concat(result.Sidecars.Select(s => $"Sidecar: {s.Path} — {(s.Deleted ? "Deleted" : "Retained")} {s.Diagnostic?.Message}\n")) +
         string.Join("\n", result.Diagnostics.Select(d => $"{(d.IsError ? "Error" : "Warning")} ({d.Code}): {d.Message}"));
@@ -176,6 +176,7 @@ public static class ResultStatusText
     {
         ImportStatus.AlreadyInPlace => "Already in place",
         ImportStatus.SkippedIdentical => "Identical file exists",
+        ImportStatus.SkippedVisualDuplicate => "Same image exists — source retained",
         ImportStatus.DuplicateRemoved => "Duplicate removed",
         ImportStatus.RequiresReplanning => "Requires replanning",
         ImportStatus.PartialSuccess => "Partial success",

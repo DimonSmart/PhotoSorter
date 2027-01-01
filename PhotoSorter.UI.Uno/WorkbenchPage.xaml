@@ -71,7 +71,7 @@
             <Button x:Name="EditButton" Content="← Edit import" Click="EditImport"/>
             <TextBlock Grid.Column="1" x:Name="Route" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
-                <ToggleButton x:Name="TreeToggle" Content="Folders" IsChecked="True" Click="PanelChanged"/>
+                <ToggleButton x:Name="TreeToggle" Content="Outcomes" IsChecked="True" Click="PanelChanged"/>
                 <ComboBox x:Name="Inspector" SelectionChanged="PanelChanged" SelectedIndex="0">
                     <ComboBoxItem Content="Details · Auto"/>
                     <ComboBoxItem Content="Details · Pinned"/>
@@ -98,7 +98,7 @@
                 <Grid x:Name="NavigationPanel" RowSpacing="4">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                     <StackPanel Spacing="4">
-                        <TextBlock Style="{StaticResource SectionHeader}" x:Name="FolderHeader" Text="Destination folders"/>
+                        <TextBlock Style="{StaticResource SectionHeader}" x:Name="FolderHeader" Text="Import outcomes"/>
                         <StackPanel x:Name="Shortcuts" Spacing="3"/>
                     </StackPanel>
                     <TreeView x:Name="FolderTree" Grid.Row="1" SelectionMode="Single" ItemInvoked="FolderInvoked"/>
@@ -202,12 +202,21 @@
                 <Grid x:Name="InspectorPanel" Grid.Column="4" RowSpacing="4">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                     <TextBlock Style="{StaticResource SectionHeader}" Text="Details"/>
-                    <Border Grid.Row="1" Height="132" Background="{ThemeResource SystemControlBackgroundBaseLowBrush}" CornerRadius="4">
-                        <local:PreviewThumbnail x:Name="DetailsImage" PixelLimit="512" DoubleTapped="OpenPhoto"/>
-                    </Border>
+                    <Grid Grid.Row="1" Height="132" ColumnSpacing="4">
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition x:Name="MatchedPhotoColumn" Width="0"/></Grid.ColumnDefinitions>
+                        <Border Background="{ThemeResource SystemControlBackgroundBaseLowBrush}" CornerRadius="4">
+                            <local:PreviewThumbnail x:Name="DetailsImage" PixelLimit="512" DoubleTapped="OpenPhoto"/>
+                        </Border>
+                        <StackPanel x:Name="MatchedPhotoPanel" Grid.Column="1" Visibility="Collapsed" Spacing="2">
+                            <TextBlock Text="Matched file" FontSize="11"/>
+                            <local:PreviewThumbnail x:Name="MatchedPhotoImage" Height="108" PixelLimit="512"/>
+                        </StackPanel>
+                    </Grid>
                     <StackPanel Grid.Row="2" Spacing="2">
                         <TextBlock x:Name="DetailsName" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                        <TextBlock x:Name="DetailsAction" FontSize="12" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="DetailsAction" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="DetailsReason" FontSize="12" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="DetailsWarning" FontSize="12" MaxLines="4" TextTrimming="CharacterEllipsis" TextWrapping="Wrap"/>
                     </StackPanel>
                     <Pivot x:Name="DetailsPivot" Grid.Row="3">
                         <PivotItem>

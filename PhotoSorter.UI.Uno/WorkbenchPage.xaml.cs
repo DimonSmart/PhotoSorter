@@ -331,7 +331,7 @@ public sealed partial class WorkbenchPage : Page
     {
         Shortcuts.Children.Clear();
         if (vm.CurrentPlan == null) return;
-        foreach (var filter in new[] { PreviewFilter.Warnings, PreviewFilter.Errors, PreviewFilter.Duplicates, PreviewFilter.Skipped })
+        foreach (var filter in new[] { PreviewFilter.Warnings, PreviewFilter.Errors })
         {
             var count = vm.FilterCount(filter);
             if (count == 0) continue;
@@ -379,7 +379,7 @@ public sealed partial class WorkbenchPage : Page
         var diagnostics = vm.LastResult?.Diagnostics ?? vm.CurrentPlan?.Diagnostics ?? [];
         LogButton.Visibility = diagnostics.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
         LogButton.Content = $"Diagnostics · {diagnostics.Count(d => d.IsError)} errors · {diagnostics.Count(d => !d.IsError)} warnings";
-        FolderHeader.Text = vm.IsShowingResults ? "Result categories" : "Destination folders";
+        FolderHeader.Text = vm.IsShowingResults ? "Result categories" : "Import outcomes";
         FilterBox.Visibility = vm.IsShowingResults ? Visibility.Collapsed : Visibility.Visible;
         NextImportButton.Visibility = vm.IsShowingResults ? Visibility.Visible : Visibility.Collapsed;
         CloseResultsButton.Visibility = NextImportButton.Visibility;
@@ -537,9 +537,18 @@ public sealed partial class WorkbenchPage : Page
 
     private void UpdateDetails()
     {
+        // Preview the source and confirmed existing file side by side; both use
+        // their own immutable snapshots so the thumbnail cache cannot mix them up.
         DetailsImage.Row = vm.Selected;
+        var matched = vm.Selected?.MatchedPhoto;
+        MatchedPhotoImage.Row = matched;
+        MatchedPhotoPanel.Visibility = matched is null ? Visibility.Collapsed : Visibility.Visible;
+        MatchedPhotoColumn.Width = matched is null ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         DetailsName.Text = vm.Selected?.Name ?? "Select a file";
         DetailsAction.Text = vm.Selected is { } row ? row.Action + " · " + row.Attention : "";
+        DetailsReason.Text = vm.Selected is { } selected ? selected.ReasonText + (selected.MatchText.Length > 0 ? "\n" + selected.MatchText : "") : "";
+        DetailsWarning.Text = vm.Selected?.WarningText ?? "";
+        DetailsWarning.Visibility = string.IsNullOrEmpty(DetailsWarning.Text) ? Visibility.Collapsed : Visibility.Visible;
         DateCards.Children.Clear();
         DatesHeader.Text = vm.Selected == null ? "Dates" : $"Dates ({vm.DateCandidates.Count})";
         if (vm.Selected is null) { DateCards.Children.Add(Wrapped("Select a file")); return; }

@@ -25,7 +25,7 @@ cd "ffmpeg-$version"
 # No networking, capture devices, players or arbitrary output formats.
 options=(--enable-static --disable-shared --disable-autodetect --disable-ffplay --disable-doc --disable-debug
   --disable-network --disable-avdevice --disable-encoders --enable-encoder=rawvideo
-  --disable-muxers --enable-muxer=rawvideo --disable-demuxers --enable-demuxer=mov,avi
+  --disable-muxers --enable-muxer=rawvideo --disable-demuxers --enable-demuxer=mov,avi,image2,image2pipe
   --disable-protocols --enable-protocol=file,pipe --disable-filters
   --enable-filter=scale,format,null,buffer,buffersink,abuffer,abuffersink,anull,aresample,trim,atrim,setpts,asetpts
   --disable-x86asm)

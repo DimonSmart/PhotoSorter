@@ -19,7 +19,7 @@ internal static class PreviewImages
 
     public static async Task<BitmapImage?> LoadAsync(FileRow row, int limit, CancellationToken token)
     {
-        if (row.Item.SourceSnapshot is not { } snapshot || row.Item.Reason == ImportReason.InvalidPath) return null;
+        if (row.ImageSnapshot is not { } snapshot || row.Item.Reason == ImportReason.InvalidPath) return null;
         var data = await cache.LoadAsync(new(row.ImagePath, snapshot, row.IsPhoto, limit > 0 ? Math.Min(limit, ViewerLimit) : ViewerLimit), token, limit > 0);
         token.ThrowIfCancellationRequested();
         if (data is null) return null;

@@ -114,7 +114,7 @@ public sealed class WorkbenchTests : IDisposable
     [Fact] public async Task UI14_FilterFolder()
     {
         AddMedia(); var vm = Create(); await vm.AnalyzeAsync(); var summary = vm.Summary;
-        vm.Folder = vm.Folders[1]; Assert.Empty(vm.Files); vm.Folder = vm.Folders[0].Children[0];
+        vm.Filter = PreviewFilter.Skipped; Assert.Empty(vm.Files); vm.Filter = PreviewFilter.All; vm.Folder = vm.Folders[0].Children[0];
         Assert.Single(vm.Files); Assert.Equal(summary, vm.Summary);
     }
     [Fact] public async Task UI15_Selection()
@@ -135,7 +135,7 @@ public sealed class WorkbenchTests : IDisposable
     {
         File.WriteAllText(Path.Combine(Source,"invalid.jpg"), "invalid"); var vm = Create();
         vm.Update(Settings with { Fallback = false }); await vm.AnalyzeAsync();
-        vm.Folder = vm.Folders[1]; Assert.Single(vm.Files); Assert.Null(vm.Files[0].Item.Destination);
+        vm.Folder = Assert.Single(vm.Folders[0].Children); Assert.Single(vm.Files); Assert.Null(vm.Files[0].Item.Destination);
     }
     [Fact] public void UI18_Restore()
     {
@@ -177,7 +177,8 @@ public sealed class WorkbenchTests : IDisposable
         await vm.AnalyzeAsync();
         var all = vm.Folders[0];
         Assert.Equal(2, all.Count);
-        var year = Assert.Single(all.Children);
+        var copy = Assert.Single(all.Children); Assert.Equal("To copy", copy.Label);
+        var year = Assert.Single(copy.Children);
         var month = Assert.Single(year.Children);
         var day = Assert.Single(month.Children);
         Assert.Equal(2, day.Count);
@@ -264,11 +265,47 @@ public sealed class WorkbenchTests : IDisposable
         Assert.Contains("conflict", vm.Properties, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task RepeatImportShowsDisjointOutcomesAndExplicitReasons()
+    {
+        string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "TestData", "Comparison", name);
+        File.Copy(Fixture("original.jpg"), Path.Combine(Source, "IMG_1234.jpg"));
+        File.Copy(Fixture("original.jpg"), Path.Combine(Source, "IMG_1235.jpg"));
+        File.Copy(Fixture("original.jpg"), Path.Combine(Source, "IMG_1236.jpg"));
+        File.Copy(Fixture("original.jpg"), Path.Combine(Destination, "IMG_1234_comment.jpg"));
+        File.Copy(Fixture("orientation.jpg"), Path.Combine(Destination, "IMG_1235.jpg"));
+        var vm = Create();
+        vm.Update(Settings with { Pattern = "" });
+        await vm.AnalyzeAsync();
+        Assert.Equal(WorkbenchState.Ready, vm.State);
+        var rootNode = Assert.Single(vm.Folders);
+        Assert.Equal(3, rootNode.Count);
+        Assert.Equal(3, rootNode.Children.Sum(c => c.Count));
+        var copy = Assert.Single(rootNode.Children.Where(c => c.Label == "To copy"));
+        Assert.Equal(1, copy.Count);
+        var imported = Assert.Single(rootNode.Children.Where(c => c.Label == "Already imported"));
+        Assert.Equal(2, imported.Count);
+        Assert.Equal(2, imported.Children.Sum(c => c.Count));
+        vm.Folder = Assert.Single(imported.Children.Where(c => c.Label == "Rotated images"));
+        var row = Assert.Single(vm.Files);
+        Assert.Equal(ImportAction.SkipVisualDuplicate, row.Item.Action);
+        Assert.Contains("rotated", row.ReasonText, StringComparison.OrdinalIgnoreCase);
+        vm.Selected = row;
+        Assert.Contains("rotated", vm.Properties, StringComparison.OrdinalIgnoreCase);
+        Assert.NotNull(row.MatchedPhoto);
+        Assert.Equal(Path.Combine(Destination, "IMG_1235.jpg"), row.MatchedPhoto!.ImagePath);
+        vm.Folder = copy;
+        Assert.Equal("IMG_1236.jpg", Assert.Single(vm.Files).Name);
+        vm.Folder = rootNode;
+        vm.Filter = PreviewFilter.Duplicates;
+        Assert.Equal(2, vm.Files.Count);
+    }
+
     [Fact] public async Task ErrorRowsAndFolderCountsAreVisible()
     {
         AddMedia();
         var vm = Create(); await vm.AnalyzeAsync();
-        var year = vm.Folders[0].Children[0].Path!;
+        var year = vm.Folders[0].Children[0].Children[0].Path!;
         File.WriteAllText(year, "blocks destination directory");
         await vm.AnalyzeAsync();
         vm.Filter = PreviewFilter.Errors;
@@ -298,7 +335,7 @@ public sealed class WorkbenchTests : IDisposable
         await vm.AnalyzeAsync();
         Assert.Equal(WorkbenchState.Ready, vm.State);
         var root = vm.Folders[0];
-        var direct = Assert.Single(root.Children);
+        var direct = Assert.Single(Assert.Single(root.Children).Children);
         Assert.Equal(".", direct.Label);
         vm.Folder = direct;
         Assert.Single(vm.Files);

@@ -75,6 +75,19 @@ public sealed class ImportExecutor(IFileSystem fs, IFileIdentityProvider? identi
                 if (conflict.File is not null) CheckSnapshot(conflict.Path, conflict.File);
             }
 
+            if (item.Action == ImportAction.SkipVisualDuplicate)
+            {
+                CheckSnapshot(target, item.DestinationSnapshot);
+                var comparison = new MediaComparisonService(fs, io, new FileCreationDatetimeExtractor(fs));
+                var match = comparison.Compare(item.Source, target, item.DateAnalysis, token);
+                if (match is null || !match.Confirmed || match.Kind != item.Match?.Kind)
+                    throw new StaleException("Visual duplicate no longer matches.");
+                CheckSnapshot(item.Source, item.SourceSnapshot);
+                CheckSnapshot(target, item.DestinationSnapshot);
+                // Even in Move mode a visual match never authorizes removing the source.
+                return Result(item, ImportStatus.SkippedVisualDuplicate);
+            }
+
             if (item.Action is ImportAction.SkipIdentical or ImportAction.RemoveDuplicateSource)
             {
                 if (item.DependsOn is int id)
@@ -243,7 +256,7 @@ public sealed class ImportExecutor(IFileSystem fs, IFileIdentityProvider? identi
         var diagnostics = item.Diagnostics.AddRange(sidecars.Select(s => s.Diagnostic).OfType<ImportDiagnostic>());
         if (diagnostic is not null) diagnostics = diagnostics.Add(diagnostic);
         return new(item.Id, item.Action, status, item.Source,
-            published || status is ImportStatus.AlreadyInPlace or ImportStatus.SkippedIdentical or ImportStatus.DuplicateRemoved ? item.Destination : null,
+            published || status is ImportStatus.AlreadyInPlace or ImportStatus.SkippedIdentical or ImportStatus.DuplicateRemoved or ImportStatus.SkippedVisualDuplicate ? item.Destination : null,
             sourceRemoved, sidecars, diagnostics);
     }
 }
