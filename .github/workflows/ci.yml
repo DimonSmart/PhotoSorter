@@ -27,7 +27,7 @@ jobs:
         if: runner.os == 'Windows'
         with:
           msystem: UCRT64
-          install: mingw-w64-ucrt-x86_64-gcc make curl openssl tar xz
+          install: mingw-w64-ucrt-x86_64-gcc make curl openssl tar xz patch
       - name: Build pinned FFmpeg (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}

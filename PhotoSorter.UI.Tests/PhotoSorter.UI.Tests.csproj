@@ -6,5 +6,6 @@
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <None Include="../PhotoSorterEngineTests/TestData/Canon/Canon_40D.jpg" Link="TestData/Canon_40D.jpg" CopyToOutputDirectory="PreserveNewest" />
+      <None Include="../PhotoSorterEngineTests/TestData/Comparison/**/*" Link="TestData/Comparison/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

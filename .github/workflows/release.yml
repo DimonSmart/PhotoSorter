@@ -32,7 +32,7 @@ jobs:
         if: runner.os == 'Windows'
         with:
           msystem: UCRT64
-          install: mingw-w64-ucrt-x86_64-gcc make curl openssl tar xz
+          install: mingw-w64-ucrt-x86_64-gcc make curl openssl tar xz patch
       - name: Native FFmpeg (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
@@ -81,9 +81,14 @@ jobs:
           path: artifacts/release/*
           if-no-files-found: error
   native-audit:
+    needs: [package]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-verification-*
+          path: native-evidence
       - name: Check pinned FFmpeg against NVD
         shell: pwsh
         run: |
@@ -94,16 +99,43 @@ jobs:
           if ($null -eq $report.totalResults) { throw 'Malformed NVD response' }
           $report | ConvertTo-Json -Depth 100 | Set-Content ffmpeg-nvd-audit.json
           if ($report.totalResults -ne @($report.vulnerabilities).Count) { throw 'Incomplete NVD result' }
-          # NVD's broad CPE ranges still match two already-fixed git-master memory leaks.
-          # The verified upstream tag contains d5873be583ada9e1fb887e2fe8dcfd4b12e0efcd.
+          # The source release range in NVD also matches disabled filters.
+          # Resolve only individually reviewed advisories; prove exclusions
+          # from each actual native build's config_components.h, not assumptions.
           $source = Get-Content -Raw scripts/build-ffmpeg.sh
           $fixed = @()
           if ($version -eq '9.1' -and $source -match '(?m)^sha256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433$') {
+            # Verified upstream tag contains d5873be583ada9e1fb887e2fe8dcfd4b12e0efcd.
             $fixed = @('CVE-2025-25468','CVE-2025-25469')
+            $excluded = @{}
+            foreach ($line in Get-Content scripts/ffmpeg-disabled-filter-cves.txt) {
+              if (!$line -or $line.StartsWith('#')) { continue }
+              $id, $filters = $line -split ' ', 2
+              $excluded[$id] = $filters -split ' '
+            }
+            foreach ($rid in @('win-x64','linux-x64','osx-arm64')) {
+              $dir = "native-evidence/release-verification-$rid/release-$rid"
+              $manifest = Get-Content -Raw "$dir/ffmpeg-source.txt"
+              if ($manifest -notmatch '(?m)^SHA256: 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433\r?$' -or
+                  $manifest -notmatch '(?m)^Applied FFmpeg patch: 24f8e5dc69c12bb0eb8bcf471ff00fbb0c9ac49d\r?$' -or
+                  $manifest -notmatch '(?m)^Patch SHA256: e13fad42029999911ecbbf1cce2cc4eb64dff7515f3b5ec62f7a3aebf99cbd72\r?$') {
+                throw "Missing or unexpected native security evidence for $rid"
+              }
+              $configuration = Get-Content "$dir/ffmpeg-config-components.h"
+              foreach ($id in $excluded.Keys) {
+                foreach ($filter in $excluded[$id]) {
+                  if ($configuration -notcontains "#define CONFIG_${filter}_FILTER 0") {
+                    throw "$id : affected filter $filter is enabled or unverified on $rid"
+                  }
+                }
+              }
+            }
+            $fixed += 'CVE-2026-151033' # exact upstream hflip security patch applied on all RIDs
+            $fixed += @($excluded.Keys)
           }
           $unresolved = @($report.vulnerabilities | Where-Object { $_.cve.id -notin $fixed })
           if ($unresolved.Count -gt 0) { throw "Unresolved FFmpeg CVEs: $($unresolved.cve.id -join ', ')" }
-          Write-Host "Native audit passed; verified fixed CVEs: $($fixed -join ', ')"
+          Write-Host "Native audit passed; verified fixed/excluded CVEs: $($fixed -join ', ')"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

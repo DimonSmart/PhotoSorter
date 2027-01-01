@@ -17,7 +17,7 @@ public sealed class FolderNode(string label, string? path, int count = 0)
 {
     public string Label { get; } = label;
     public string? Path { get; } = path;
-    internal string? Key { get; init; }
+    internal List<int>? PreviewItemIds { get; set; }
     internal ImportStatus? ResultStatus { get; init; }
     internal bool ResultWarnings { get; init; }
     public int Count { get; set; } = count;
@@ -34,8 +34,40 @@ public sealed record FileRow(ImportItem Item, ImportItemResult? Result = null)
     public string Date => Item.DateAnalysis?.OrganizationDate?.ToString("yyyy-MM-dd") ?? "—";
     public string DateSource => Item.DateAnalysis?.Selected is { } c ? $"{c.Source} / {c.TagName}" : "—";
     public string Destination => Result is null ? Item.Destination ?? "Unassigned" : Result.Destination ?? "Not placed";
-    public string ImagePath => Result?.Destination ?? Item.Source;
-    public string Action => Item.Action.ToString();
+    public string ImagePath => Result?.Status is ImportStatus.SkippedIdentical or ImportStatus.SkippedVisualDuplicate or ImportStatus.AlreadyInPlace
+        ? Item.Source : Result?.Destination ?? Item.Source;
+    public FileSnapshot? ImageSnapshot => ImagePath == Item.Source ? Item.SourceSnapshot : Item.DestinationSnapshot ?? Item.SourceSnapshot;
+    public string Action => Item.Action switch
+    {
+        ImportAction.Copy => "Copy",
+        ImportAction.Move => "Move",
+        ImportAction.AlreadyInPlace => "Keep — already in place",
+        ImportAction.SkipIdentical => "Skip — exact copy",
+        ImportAction.SkipVisualDuplicate => "Skip — same image",
+        ImportAction.RemoveDuplicateSource => "Remove exact duplicate source",
+        ImportAction.Skip => "Skip",
+        _ => "Error"
+    };
+    public string ReasonText => Item.Reason switch
+    {
+        ImportReason.IdenticalContent => "Byte-for-byte identical file found.",
+        ImportReason.SameImage => "Decoded pixels are identical; file encoding or metadata differs.",
+        ImportReason.RotatedImage => Item.Match?.RotationDegrees is int degrees && degrees > 0
+            ? $"Same image, rotated by {degrees}°." + (Item.Match.Kind == MediaMatchKind.Reencoded ? " Matching capture time; re-encoded." : "") : "Same pixels with different orientation metadata.",
+        ImportReason.ReencodedImage => "Matching capture time and very similar pixels after re-encoding.",
+        ImportReason.NameConflictResolved => "Name collision; both files will be retained using a unique destination name.",
+        ImportReason.NoDate => "No suitable capture date; source retained.",
+        ImportReason.SameFile or ImportReason.AlreadyInPlace => "Already located in the intended library.",
+        ImportReason.Organize => "New file; will be imported.",
+        _ => Item.Reason.ToString()
+    };
+    public string WarningText => string.Join("\n", (Item.NameConflictResolved ? new[] { "Warning: Destination name conflict resolved; keeping both files." } : [])
+        .Concat((Result?.Diagnostics ?? Item.Diagnostics).Select(d => $"{(d.IsError ? "Error" : "Warning")}: {d.Message}")));
+    public string MatchText => Item.Match is not { } m ? "" :
+        $"Matched file: {m.Path}" + (m.MeanDifference is double difference ? $" · Mean RGB difference {difference:F2}" : "");
+    public FileRow? MatchedPhoto => Item.Match is { } m && (Item.MatchSnapshot ?? Item.DestinationSnapshot) is { } snapshot && IsPhoto
+        ? new FileRow(Item with { Source = m.Path, SourceSnapshot = snapshot, Destination = null, Match = null, MatchSnapshot = null })
+        : null;
     public bool HasWarning => Item.NameConflictResolved || (Result?.Diagnostics ?? Item.Diagnostics).Any(d => !d.IsError);
     public bool HasError => Result is { } result ? result.Status is ImportStatus.Error or ImportStatus.RequiresReplanning or ImportStatus.PartialSuccess : Item.Action == ImportAction.Error || Item.Diagnostics.Any(d => d.IsError);
     public string Attention => Result is not null ? ResultStatusText.Describe(Result.Status) + (HasWarning ? " · Warning" : "") : HasError ? "Error" + (HasWarning ? " · Warning" : "") : HasWarning ? "Warning" : "OK";
@@ -232,7 +264,8 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     public string Summary => LastResult is { } result ? ResultSummary(result) : CurrentPlan is not { } p ? "No current plan" :
         $"Discovered {p.Items.Length}" + Outcome("Copy", Count(ImportAction.Copy)) + Outcome("Move", Count(ImportAction.Move)) +
         Outcome("In place", Count(ImportAction.AlreadyInPlace)) + Outcome("Duplicate removal", Count(ImportAction.RemoveDuplicateSource)) +
-        Outcome("Skipped", Count(ImportAction.Skip) + Count(ImportAction.SkipIdentical)) +
+        Outcome("Already imported", Count(ImportAction.SkipIdentical) + Count(ImportAction.SkipVisualDuplicate)) +
+        Outcome("Other skipped", Count(ImportAction.Skip)) +
         Outcome("Files with warnings", folders.FirstOrDefault()?.Warnings ?? 0) +
         Outcome("Files with errors", folders.FirstOrDefault()?.Errors ?? 0);
 
@@ -256,32 +289,66 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     public IReadOnlyList<FolderNode> Folders => folders;
     private static IReadOnlyList<FolderNode> BuildFolders(ImportPlan plan, IReadOnlyList<FileRow> rows)
     {
-        var root = new FolderNode("All files", null);
-        var unassigned = new FolderNode("Unassigned", "");
-        var lookup = new Dictionary<string, FolderNode>(StringComparer.Ordinal);
+        var root = new FolderNode("All files", null) { PreviewItemIds = [] };
+        var groups = new Dictionary<string, FolderNode>(StringComparer.Ordinal);
+        var lookup = new Dictionary<(string Group, string Key), FolderNode>();
         foreach (var row in rows)
         {
             Add(root, row);
-            if (row.Item.Destination is not { } target) { Add(unassigned, row); continue; }
-            var key = plan.DestinationFolderKeys[row.Item.Id];
-            var keyParts = key.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            (string groupLabel, string? reasonLabel, bool folders) = row.Item.Action switch
+            {
+                ImportAction.Copy => ("To copy", row.Item.Match?.Kind == MediaMatchKind.PossibleMatch ? "Review — keep both" : null, true),
+                ImportAction.Move => ("To move", row.Item.Match?.Kind == MediaMatchKind.PossibleMatch ? "Review — keep both" : null, true),
+                ImportAction.AlreadyInPlace => ("Already imported", "Already in place", false),
+                ImportAction.SkipIdentical => ("Already imported", "Exact file copies", false),
+                ImportAction.SkipVisualDuplicate => ("Already imported", row.Item.Reason switch
+                {
+                    ImportReason.RotatedImage => "Rotated images",
+                    ImportReason.ReencodedImage => "Re-encoded images",
+                    _ => "Same pixels / metadata changed"
+                }, false),
+                ImportAction.RemoveDuplicateSource => ("Remove exact duplicate sources", null, false),
+                ImportAction.Skip => ("Other skipped", "No suitable date", false),
+                _ => ("Errors", null, false)
+            };
+            if (!groups.TryGetValue(groupLabel, out var group))
+            {
+                group = new FolderNode(groupLabel, null) { PreviewItemIds = [] };
+                groups.Add(groupLabel, group);
+                root.Children.Add(group);
+            }
+            Add(group, row);
+            if (reasonLabel is not null)
+            {
+                if (!lookup.TryGetValue((groupLabel, reasonLabel), out var reason))
+                {
+                    reason = new FolderNode(reasonLabel, null) { PreviewItemIds = [] };
+                    lookup.Add((groupLabel, reasonLabel), reason);
+                    group.Children.Add(reason);
+                }
+                Add(reason, row);
+                group = reason;
+                groupLabel += "/" + reasonLabel;
+            }
+            if (!folders || row.Item.Destination is not { } target) continue;
+            var keyParts = plan.DestinationFolderKeys[row.Item.Id].Split('/', StringSplitOptions.RemoveEmptyEntries);
             var labels = new Stack<string>();
             var current = Path.GetDirectoryName(target)!;
-            for (var i = 0; i < keyParts.Length; i++)
+            for (int i = 0; i < keyParts.Length; i++)
             {
                 labels.Push(Path.GetFileName(current));
                 current = Path.GetDirectoryName(current)!;
             }
-            var node = root;
+            var node = group;
             var path = plan.Options.DestinationDirectory;
             var prefix = "";
             if (keyParts.Length == 0)
             {
-                if (!lookup.TryGetValue("", out var direct))
+                if (!lookup.TryGetValue((groupLabel, ""), out var direct))
                 {
-                    direct = new FolderNode(".", path) { Key = "" };
-                    lookup.Add("", direct);
-                    root.Children.Add(direct);
+                    direct = new FolderNode(".", path) { PreviewItemIds = [] };
+                    lookup.Add((groupLabel, ""), direct);
+                    node.Children.Add(direct);
                 }
                 Add(direct, row);
                 continue;
@@ -291,22 +358,25 @@ public sealed partial class WorkbenchViewModel : ObservableObject
                 var label = labels.Pop();
                 path = Path.Combine(path, label);
                 prefix += "/" + part;
-                if (!lookup.TryGetValue(prefix, out var child))
+                if (!lookup.TryGetValue((groupLabel, prefix), out var child))
                 {
-                    child = new FolderNode(label, path) { Key = prefix };
-                    lookup.Add(prefix, child);
+                    child = new FolderNode(label, path) { PreviewItemIds = [] };
+                    lookup.Add((groupLabel, prefix), child);
                     node.Children.Add(child);
                 }
                 Add(child, row);
                 node = child;
             }
         }
-        foreach (var node in lookup.Values.Append(root))
+        foreach (var node in lookup.Values.Concat(groups.Values))
             node.Children.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Label, b.Label));
-        return [root, unassigned];
+        string[] order = ["To copy", "To move", "Already imported", "Remove exact duplicate sources", "Other skipped", "Errors"];
+        root.Children.Sort((a, b) => Array.IndexOf(order, a.Label).CompareTo(Array.IndexOf(order, b.Label)));
+        return [root];
 
         static void Add(FolderNode node, FileRow row)
         {
+            node.PreviewItemIds!.Add(row.Item.Id);
             node.Count++;
             if (row.HasWarning) node.Warnings++;
             if (row.HasError) node.Errors++;
@@ -367,7 +437,6 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         refreshCancellation = cts;
         var snapshot = rows;
         var selectedFolder = folder;
-        var planSnapshot = CurrentPlan;
         var query = search;
         var selectedFilter = filter;
         var selectedSort = sort;
@@ -379,7 +448,7 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         {
             try
             {
-                FileRow[] Compute() => QueryFiles(snapshot, selectedFolder, planSnapshot, query,
+                FileRow[] Compute() => QueryFiles(snapshot, selectedFolder, query,
                     selectedFilter, selectedSort, reverse, results, cts.Token);
                 FileRow[] updated;
                 if (snapshot.Length >= 1000)
@@ -403,19 +472,13 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         }
     }
 
-    private static FileRow[] QueryFiles(FileRow[] rows, FolderNode? folder, ImportPlan? planSnapshot, string search,
+    private static FileRow[] QueryFiles(FileRow[] rows, FolderNode? folder, string search,
         PreviewFilter filter, PreviewSort sort, bool descending, bool showingResults, CancellationToken token)
     {
         var matching = rows.Where(r =>
         {
             token.ThrowIfCancellationRequested();
-            return (showingResults ? (folder?.ResultStatus is not { } status || r.Result?.Status == status) && (folder?.ResultWarnings != true || r.HasWarning) : (folder?.Path switch
-        {
-            null => true,
-            "" => r.Item.Destination == null,
-            _ => planSnapshot?.DestinationFolderKeys.TryGetValue(r.Item.Id, out var key) == true &&
-                (key == folder.Key || (folder.Key is { Length: > 0 } prefix && key.StartsWith(prefix + "/", StringComparison.Ordinal)))
-        })) && r.Name.Contains(search, StringComparison.OrdinalIgnoreCase) && (showingResults || MatchesFilter(r, filter));
+            return (showingResults ? (folder?.ResultStatus is not { } status || r.Result?.Status == status) && (folder?.ResultWarnings != true || r.HasWarning) : (folder?.PreviewItemIds is not { } ids || ids.BinarySearch(r.Item.Id) >= 0)) && r.Name.Contains(search, StringComparison.OrdinalIgnoreCase) && (showingResults || MatchesFilter(r, filter));
         });
         IOrderedEnumerable<FileRow> Order<T>(Func<FileRow, T> key, IComparer<T>? comparer = null) =>
             descending ? matching.OrderByDescending(key, comparer) : matching.OrderBy(key, comparer);
@@ -439,8 +502,8 @@ public sealed partial class WorkbenchViewModel : ObservableObject
         PreviewFilter.ToCopy => row.Item.Action == ImportAction.Copy,
         PreviewFilter.ToMove => row.Item.Action == ImportAction.Move,
         PreviewFilter.AlreadyInPlace => row.Item.Action == ImportAction.AlreadyInPlace,
-        PreviewFilter.Duplicates => row.Item.Action is ImportAction.SkipIdentical or ImportAction.RemoveDuplicateSource,
-        PreviewFilter.Skipped => row.Item.Action is ImportAction.Skip or ImportAction.SkipIdentical,
+        PreviewFilter.Duplicates => row.Item.Action is ImportAction.SkipIdentical or ImportAction.RemoveDuplicateSource or ImportAction.SkipVisualDuplicate,
+        PreviewFilter.Skipped => row.Item.Action is ImportAction.Skip or ImportAction.SkipIdentical or ImportAction.SkipVisualDuplicate,
         PreviewFilter.Warnings => row.HasWarning,
         PreviewFilter.Errors => row.HasError,
         _ => true
@@ -460,11 +523,9 @@ public sealed partial class WorkbenchViewModel : ObservableObject
     }
     public IReadOnlyList<MediaDateCandidate> DateCandidates => Selected?.Item.DateAnalysis?.Candidates ?? [];
     public string Properties => Selected?.Result is { } result ? ResultDetails(Selected.Item, result) : Selected?.Item is not { } i ? "Select a file" :
-        $"{Path.GetFileName(i.Source)}\nSource: {i.Source}\nDestination: {i.Destination ?? "Unassigned"}\nSize: {i.Size?.ToString("N0") ?? "Unknown"} bytes\nFormat: {Path.GetExtension(i.Source)} · {i.MediaType}\nAction: {i.Action}\nReason: {i.Reason}\nOrganization date: {i.DateAnalysis?.OrganizationDate}\nSelected source: {i.DateAnalysis?.Selected?.Source} / {i.DateAnalysis?.Selected?.TagName}\nTimezone certainty: {i.DateAnalysis?.Selected?.TimeZoneCertainty.ToString() ?? "Unknown"}\n" +
-        (i.NameConflictResolved ? "Warning: Destination name conflict resolved.\n" : "") +
+        $"{Path.GetFileName(i.Source)}\nSource: {i.Source}\nDestination: {i.Destination ?? "Unassigned"}\nSize: {i.Size?.ToString("N0") ?? "Unknown"} bytes\nFormat: {Path.GetExtension(i.Source)} · {i.MediaType}\nAction: {Selected.Action}\nReason: {Selected.ReasonText}\n{Selected.MatchText}\n{Selected.WarningText}\nOrganization date: {i.DateAnalysis?.OrganizationDate}\nSelected source: {i.DateAnalysis?.Selected?.Source} / {i.DateAnalysis?.Selected?.TagName}\nTimezone certainty: {i.DateAnalysis?.Selected?.TimeZoneCertainty.ToString() ?? "Unknown"}\n" +
         (i.ExistingConflict is { } conflict ? $"Existing conflict: {conflict.Path}\n" : "") +
-        string.Concat((i.DateAnalysis?.Properties ?? []).Select(p => $"{p.Name}: {p.Value}\n")) +
-        string.Join("\n", i.Diagnostics.Select(d => $"{(d.IsError ? "Error" : "Warning")}: {d.Message}"));
+        string.Concat((i.DateAnalysis?.Properties ?? []).Select(p => $"{p.Name}: {p.Value}\n"));
     public string Dates => Selected?.Item is not { } i ? "Select a file" : i.DateAnalysis is not { } a ? "No date analysis" :
         $"Organization date: {a.OrganizationDate?.ToString("yyyy-MM-dd") ?? "None"}\n\n" +
         string.Join("\n\n", a.Candidates.Select(c => $"{(c.SelectionStatus == DateSelectionStatus.Selected ? "SELECTED — " : "")}{c.Source} / {c.TagName}\n{c.Date?.ToString("yyyy-MM-dd") ?? "Unknown date"} {c.Time?.ToString("HH:mm:ss.fffffff") ?? "Time unspecified"}\nOffset: {c.UtcOffset?.ToString() ?? "Unspecified"} · {c.TimeZoneCertainty}\n{c.SemanticKind} · {c.SelectionStatus} · {c.ReasonCode}\nRaw: {c.RawValue}"));

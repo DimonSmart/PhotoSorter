@@ -4,11 +4,11 @@ using static PhotoSorterEngine.MediaTypeExtensions;
 namespace PhotoSorterEngine;
 
 public enum ImportMode { Copy, Move }
-public enum ImportAction { Copy, Move, AlreadyInPlace, SkipIdentical, RemoveDuplicateSource, Skip, Error }
-public enum ImportReason { Organize, AlreadyInPlace, NameConflictResolved, IdenticalContent, SameFile, NoDate, FileReadFailed, InvalidPath, PlanningError }
+public enum ImportAction { Copy, Move, AlreadyInPlace, SkipIdentical, RemoveDuplicateSource, Skip, Error, SkipVisualDuplicate }
+public enum ImportReason { Organize, AlreadyInPlace, NameConflictResolved, IdenticalContent, SameFile, NoDate, FileReadFailed, InvalidPath, PlanningError, SameImage, RotatedImage, ReencodedImage }
 public enum ImportPhase { Discovery, Metadata, Planning, Execution }
-public enum ImportStatus { Copied, Moved, AlreadyInPlace, SkippedIdentical, DuplicateRemoved, Skipped, RequiresReplanning, Error, PartialSuccess, Cancelled }
-public enum ImportDiagnosticCode { DiscoveryFailed, InvalidPath, FileReadFailed, NoDate, Metadata, PlanningFailed, StalePlan, ExecutionFailed, SidecarFailed, Cancelled }
+public enum ImportStatus { Copied, Moved, AlreadyInPlace, SkippedIdentical, DuplicateRemoved, Skipped, RequiresReplanning, Error, PartialSuccess, Cancelled, SkippedVisualDuplicate }
+public enum ImportDiagnosticCode { DiscoveryFailed, InvalidPath, FileReadFailed, NoDate, Metadata, PlanningFailed, StalePlan, ExecutionFailed, SidecarFailed, Cancelled, PossibleDuplicate }
 
 public sealed class ImportOptions
 {
@@ -54,6 +54,8 @@ public sealed record ImportItem(int Id, string Source, string? InitialDestinatio
     FileSnapshot? SourceSnapshot, FileSnapshot? DestinationSnapshot, int? DependsOn,
     ImmutableArray<SidecarPlan> Sidecars, ImmutableArray<ImportDiagnostic> Diagnostics)
 {
+    public MediaMatch? Match { get; init; }
+    public FileSnapshot? MatchSnapshot { get; init; }
     public ConflictSnapshot? ExistingConflict { get; init; }
     public long? Size => SourceSnapshot?.Length;
     public bool NameConflictResolved => Reason == ImportReason.NameConflictResolved;

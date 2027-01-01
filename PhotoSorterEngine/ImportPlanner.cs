@@ -84,6 +84,8 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
         var reservations = new Dictionary<string, ImportItem>(StringComparer.Ordinal);
         var reservedDirectories = new HashSet<string>(StringComparer.Ordinal);
         var nextSuffix = new Dictionary<string, int>(StringComparer.Ordinal);
+        var existingMedia = new ExistingMediaIndex(fs, io, renamer, options);
+        var comparison = new MediaComparisonService(fs, io, dates);
         ok = skipped = 0;
         warnings = diagnostics.Count(d => !d.IsError); errors = diagnostics.Count(d => d.IsError);
         for (var index = 0; index < items.Count; index++)
@@ -109,17 +111,65 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
                     {
                         item = Duplicate(item, options, target, null, producer.Id);
                     }
-                    else if (!reservations.ContainsKey(Key(target)) && (!sources.Contains(Key(target)) || stationary.Contains(Key(target))) &&
-                        io.Attributes(target) is FileAttributes attrs && !attrs.HasFlag(FileAttributes.Directory) &&
-                        io.Identical(item.Source, target, token))
-                    {
-                        var snapshot = io.Snapshot(target);
-                        if (options.Mode == ImportMode.Move && (sourceIdentity is null || snapshot.Identity is null))
-                            throw new IOException("Cannot establish that duplicate paths refer to distinct files; source preserved.");
-                        item = Duplicate(item, options, target, snapshot, null);
-                    }
                     else
                     {
+                        MediaMatch? possible = null;
+                        FileSnapshot? possibleSnapshot = null;
+                        MediaMatch? confirmed = null;
+                        FileSnapshot? matchSnapshot = null;
+                        foreach (var candidate in existingMedia.Candidates(item, token)
+                            .Prepend(initial).Distinct(StringComparer.Ordinal))
+                        {
+                            var key = Key(candidate);
+                            if (reservations.ContainsKey(key) || sources.Contains(key) && !stationary.Contains(key) ||
+                                io.Attributes(candidate) is not FileAttributes attrs || attrs.HasFlag(FileAttributes.Directory) ||
+                                attrs.HasFlag(FileAttributes.ReparsePoint)) continue;
+                            io.EnsureSafe(options.DestinationDirectory, candidate);
+                            var snapshot = io.Snapshot(candidate);
+                            if (sourceIdentity is not null && snapshot.Identity == sourceIdentity) continue;
+                            var match = comparison.Compare(item.Source, candidate, item.DateAnalysis, token);
+                            if (match is null) continue;
+                            if (io.Snapshot(candidate) != snapshot || io.Snapshot(item.Source) != item.SourceSnapshot)
+                                throw new IOException("Media changed during comparison; analyze again.");
+                            if (match.Confirmed)
+                            {
+                                if (confirmed is null || (int)match.Kind < (int)confirmed.Kind)
+                                { confirmed = match; matchSnapshot = snapshot; }
+                                // Exact bytes are more informative (and may authorize Move duplicate removal).
+                                if (match.Kind == MediaMatchKind.IdenticalFile) break;
+                            }
+                            else if (possible is null) { possible = match; possibleSnapshot = snapshot; }
+                        }
+                        if (confirmed is { } duplicate)
+                        {
+                            if (duplicate.Kind == MediaMatchKind.IdenticalFile)
+                            {
+                                if (options.Mode == ImportMode.Move && (sourceIdentity is null || matchSnapshot!.Identity is null))
+                                    throw new IOException("Cannot establish that duplicate paths refer to distinct files; source preserved.");
+                                item = Duplicate(item, options, duplicate.Path, matchSnapshot, null);
+                            }
+                            else
+                            {
+                                item = item with { Destination = duplicate.Path, DestinationSnapshot = matchSnapshot,
+                                    Action = ImportAction.SkipVisualDuplicate, Reason = duplicate.Kind switch
+                                    {
+                                        MediaMatchKind.RotatedPixels => ImportReason.RotatedImage,
+                                        MediaMatchKind.Reencoded when duplicate.RotationDegrees != 0 => ImportReason.RotatedImage,
+                                        MediaMatchKind.Reencoded => ImportReason.ReencodedImage,
+                                        _ => ImportReason.SameImage
+                                    }, Match = duplicate, MatchSnapshot = matchSnapshot };
+                            }
+                            items[index] = item;
+                            Count(item, ref ok, ref skipped, ref warnings, ref errors);
+                            progress?.Report(new(ImportPhase.Planning, paths.Count, paths.Count, index + 1, ok, skipped, warnings, errors, item.Source));
+                            continue;
+                        }
+                        if (possible is not null)
+                        {
+                            item = item with { Match = possible, MatchSnapshot = possibleSnapshot, Diagnostics = item.Diagnostics.Add(new(ImportPhase.Planning,
+                                ImportDiagnosticCode.PossibleDuplicate, "Possible image match; keeping both files: " + possible.Path,
+                                item.Id, item.Source, possible.Path, IsError: false)) };
+                        }
                         bool Occupied(string p) => reservations.ContainsKey(Key(p)) || reservedDirectories.Contains(Key(p)) ||
                             sources.Contains(Key(p)) || io.Attributes(p) != null;
                         if (Occupied(target))
@@ -333,7 +383,7 @@ public sealed class ImportPlanner(IFileSystem fs, IFileCreationDatetimeExtractor
     private static ImportItem Duplicate(ImportItem item, ImportOptions options, string target, FileSnapshot? snapshot, int? dependency) =>
         item with { Destination = target, DestinationSnapshot = snapshot, DependsOn = dependency,
             Action = options.Mode == ImportMode.Copy ? ImportAction.SkipIdentical : ImportAction.RemoveDuplicateSource,
-            Reason = ImportReason.IdenticalContent };
+            Reason = ImportReason.IdenticalContent, Match = new(target, MediaMatchKind.IdenticalFile), MatchSnapshot = snapshot };
 
     private static ImportItem Fail(ImportItem item, ImportReason reason, ImportDiagnosticCode code, string message) =>
         item with { Action = ImportAction.Error, Reason = reason, Destination = null,
