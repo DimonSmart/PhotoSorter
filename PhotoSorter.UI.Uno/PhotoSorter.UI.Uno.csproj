@@ -12,6 +12,13 @@
     <UnoIconForegroundFile>Assets/Icons/icon_foreground.svg</UnoIconForegroundFile>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Uno.Sdk supplies an implicit UnoIcon only for single-project heads. This
+         desktop-only head must declare its existing SVG pair explicitly so
+         Resizetizer emits the macOS iconset consumed by app-bundle packaging. -->
+    <UnoIcon Include="$(UnoIconBackgroundFile)"
+             ForegroundFile="$(UnoIconForegroundFile)"
+             ForegroundScale="$(UnoIconForegroundScale)"
+             Color="#00000000" />
     <ProjectReference Include="../PhotoSorter.UI.Core/PhotoSorter.UI.Core.csproj" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
