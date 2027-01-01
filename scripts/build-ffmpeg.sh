@@ -19,10 +19,23 @@ cd "$work"
 # PNG decoding requires zlib. Explicitly build the pinned dependency as a
 # static archive; --disable-autodetect would otherwise omit the PNG decoder.
 zlib_archive="zlib-$zlib_version.tar.gz"
-zlib_url="https://zlib.net/fossils/$zlib_archive"
-curl --fail --location --retry 3 "$zlib_url" -o "$zlib_archive"
-actual="$(openssl dgst -sha256 "$zlib_archive" | awk '{print $NF}')"
-[[ "$actual" == "$zlib_sha256" ]] || { echo "zlib source checksum mismatch" >&2; exit 1; }
+# The project's release asset and its current/fossil download URLs carry
+# the identical upstream archive. A retired or unavailable URL can return an
+# HTML page with HTTP 200, so validate the bytes before accepting any mirror.
+zlib_url=""
+for candidate in "https://github.com/madler/zlib/releases/download/v$zlib_version/$zlib_archive" \
+    "https://zlib.net/$zlib_archive" "https://zlib.net/fossils/$zlib_archive"; do
+  if curl --fail --location --retry 3 "$candidate" -o "$zlib_archive"; then
+    actual="$(openssl dgst -sha256 "$zlib_archive" | awk '{print $NF}')"
+    if [[ "$actual" == "$zlib_sha256" ]]; then
+      zlib_url="$candidate"
+      break
+    fi
+    echo "zlib archive checksum mismatch from $candidate" >&2
+  fi
+  rm -f "$zlib_archive"
+done
+[[ -n "$zlib_url" ]] || { echo "No verified zlib source archive available" >&2; exit 1; }
 tar -xf "$zlib_archive"
 zlib_dir="$work/zlib-install"
 cd "zlib-$zlib_version"
