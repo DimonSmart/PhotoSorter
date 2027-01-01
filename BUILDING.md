@@ -12,7 +12,7 @@ From the repository root, use Bash (UCRT64 on Windows):
 bash scripts/build-ffmpeg.sh
 ```
 
-The script verifies the pinned FFmpeg source archive SHA-256, builds LGPL native tools and writes a distribution-source manifest. The same source/version is used on every target. FFMediaToolkit 4.5.1 required FFmpeg 6; the latest FFMediaToolkit 4.8.1 requires FFmpeg 7. To avoid the obsolete native ABI and contain decoder crashes, the engine uses separate FFmpeg 9.1 and ffprobe processes with bounded output and time limits. The tools are not a security sandbox. To override them, set PHOTOSORTER_FFMPEG_PATH to an absolute directory containing compatible ffmpeg and ffprobe executables.
+The script verifies the pinned FFmpeg and zlib source archive SHA-256 values, builds LGPL native tools with statically linked zlib for PNG decoding, verifies a real PNG decode and writes a distribution-source manifest. The same source/version is used on every target. FFMediaToolkit 4.5.1 required FFmpeg 6; the latest FFMediaToolkit 4.8.1 requires FFmpeg 7. To avoid the obsolete native ABI and contain decoder crashes, the engine uses separate FFmpeg 9.1 and ffprobe processes with bounded output and time limits. The tools are not a security sandbox. To override them, set PHOTOSORTER_FFMPEG_PATH to an absolute directory containing compatible ffmpeg and ffprobe executables.
 
 ```sh
 dotnet restore PhotoSorter.sln
