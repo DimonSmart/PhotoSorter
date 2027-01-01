@@ -70,7 +70,7 @@ internal sealed class MediaComparisonService(IFileSystem fs, ImportFileOperation
         if (!new[] { Jpg, Jpeg, Png }.Contains(ext, StringComparer.OrdinalIgnoreCase)) return false;
         using var stream = fs.File.OpenRead(path);
         Span<byte> header = stackalloc byte[8];
-        int n = stream.ReadAtLeast(header, header.Length, throwIfEndOfStream: false);
+        int n = stream.ReadAtLeast(header, header.Length, false);
         return (n >= 3 && header[0] == 255 && header[1] == 216 && header[2] == 255) ||
             (n == 8 && header.SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }));
     }
