@@ -546,7 +546,7 @@ public sealed partial class WorkbenchPage : Page
         MatchedPhotoColumn.Width = matched is null ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         DetailsName.Text = vm.Selected?.Name ?? "Select a file";
         DetailsAction.Text = vm.Selected is { } row ? row.Action + " · " + row.Attention : "";
-        DetailsReason.Text = vm.Selected is { } selected ? selected.ReasonText + (selected.MatchText.Length > 0 ? "\n" + selected.MatchText : "") : "";
+        DetailsReason.Text = vm.Selected is { } selectedRow ? selectedRow.ReasonText + (selectedRow.MatchText.Length > 0 ? "\n" + selectedRow.MatchText : "") : "";
         DetailsWarning.Text = vm.Selected?.WarningText ?? "";
         DetailsWarning.Visibility = string.IsNullOrEmpty(DetailsWarning.Text) ? Visibility.Collapsed : Visibility.Visible;
         DateCards.Children.Clear();
